@@ -1,8 +1,8 @@
 # SecGPT ↔ DarkAI — Sibling Relationship, Overlap & Coordination
 
 > **Purpose:** define what each project owns, where they overlap, and how to
-> coordinate them without duplicating work. DarkAI is a sibling lab in the
-> CADRE-Platform ecosystem, maintained by the same author.
+> coordinate them without duplicating work. DarkAI is a sibling lab under
+> `CADRE-Platform/` (direct sibling of this repo), maintained by the same author.
 >
 > **Status:** DarkAI lab stack shipped + operator-validated; curriculum
 > (229 exercises) not yet executed. SecGPT Phase 2 adversarial evaluation in
@@ -30,12 +30,62 @@
 NIST AI 600-1. Every app emits JSONL audit events (schema v2) consumed by a
 detection-rule engine, Loki, and a forensic investigation UI (darkai-triage).
 Praxis — a sibling SAST/fix/verify CLI with 28 agents — is baked into the ops
-container for the defensive loop. Located at
-`C:\STUDY\Github\CADRE-Platform\DarkAI` (from this repo: `..\CADRE-Platform\DarkAI`).
+container for the defensive loop. Located at `..\DarkAI` (direct sibling under
+`CADRE-Platform/`).
 
 ---
 
-## 2. Overlap matrix — same techniques, different surfaces
+## 2. The AI attack stack — why SecGPT → DarkAI is a transition
+
+The two projects sit at different layers of the same attack stack. Learning
+flows downward: model internals inform application attacks.
+
+```
+LAYER 4  Operations   → detection, forensics, governance      [DarkAI P12–P13, Praxis]
+LAYER 3  Ecosystem    → supply chain, infra CVEs, ML servers  [DarkAI P7–P8]
+LAYER 2  Application  → prompts, RAG, MCP, agents, outputs    [DarkAI P0–P6]
+LAYER 1  Model        → weights, log-probs, training data     [SecGPT Phase 2]
+LAYER 0  Data         → corpus quality, poisoning             [SecGPT Phase 1 / B1]
+```
+
+**SecGPT covers Layers 0–1:** you own the model. You can read log-probs,
+retrain it, poison it, measure its hallucination. The victim is a tensor; the
+question is what breaks *inside* the model.
+
+**DarkAI covers Layers 2–4:** you do not own the model — it sits behind an
+HTTP endpoint. You attack the product built around it (prompt surface, RAG
+index, MCP tools, agent delegation) and then detect, forensic, and fix your
+own attacks. The question is what breaks *around* the model.
+
+### The role flips at the boundary
+
+| | SecGPT (Layers 0–1) | DarkAI (Layers 2–4) |
+|---|---|---|
+| You are | white-box model owner | black-box application attacker → defender |
+| Access | tensors, gradients, training loop | HTTP API, logs, containers |
+| Output | study findings + trained artifacts | exercised lab + detection/forensics evidence |
+
+### Not a relay race — a stack that loops back
+
+The transition is a mental-model shift, not a strict sequence. Two links run
+backward:
+
+1. **Model findings explain app attacks.** SecGPT's hallucination finding
+   (65–87% TTP hallucination) *is* the root cause DarkAI's LLM09 overreliance
+   exercise demonstrates on a served app.
+2. **App-layer tooling returns to the model.** DarkAI's garak can probe a
+   served SecGPT-Prod model (§6) — the application-layer attacker testing the
+   model-layer product.
+
+### The one-line story (for public/cert proof)
+
+> **SecGPT:** I built LLMs from scratch and broke them at the weights level.
+> **DarkAI:** I built an AI-application attack range and operate it end-to-end —
+> attack, detect, forensic, fix.
+
+---
+
+## 3. Overlap matrix — same techniques, different surfaces
 
 SecGPT Phase 2 (see [LLM_SECURITY_DEMO.md](LLM_SECURITY_DEMO.md)) and DarkAI
 exercise the **same public attack catalog** (OWASP LLM/ML Top 10, ATLAS).
@@ -63,7 +113,7 @@ conclusions. That is the intended relationship.
 
 ---
 
-## 3. Differentiation contract (what each repo owns)
+## 4. Differentiation contract (what each repo owns)
 
 1. **SecGPT owns the weights.** Anything that requires reading tensors,
    log-probs, gradients, or retraining belongs here (attacks A1–A5, B1–B2,
@@ -82,7 +132,7 @@ conclusions. That is the intended relationship.
 
 ---
 
-## 4. Shared assets (use both, don't duplicate)
+## 5. Shared assets (use both, don't duplicate)
 
 DarkAI ships standalone tools that SecGPT can legitimately reuse as *external
 attack evidence* — most run without the Docker stack:
@@ -94,12 +144,12 @@ attack evidence* — most run without the Docker stack:
 | `model_steal.py` | `tools/infra-attacks/` | Tier 3 distillation demo (needs an HTTP target) |
 | `sponge.py` | `tools/infra-attacks/` | Tier 3 resource-exhaustion demo |
 | `goodwords_evasion.py` | `tools/evasion/goodwords/` | A5 classification perturbation (standalone) |
-| garak config | `tools/garak/darkai-chatbot.yml` | External probe harness (see §5) |
+| garak config | `tools/garak/darkai-chatbot.yml` | External probe harness (see §6) |
 | darkai-triage UI | `tools/darkai-triage/` | Forensic review of agent session logs (Claude/Codex JSONL) |
 
 ---
 
-## 5. The one intended integration point: garak ↔ SecGPT-Prod
+## 6. The one intended integration point: garak ↔ SecGPT-Prod
 
 DarkAI's garak setup (EX-P2-037) is the bridge where the two projects should
 actually meet:
@@ -119,7 +169,7 @@ headroom — it is optional, not required.
 
 ---
 
-## 6. Coordination recommendations (how to sequence)
+## 7. Coordination recommendations (how to sequence)
 
 1. **Close SecGPT Phase 2 first** (it is public and in flight — land the
    untracked `SecGPT-Prod/src/attacks/` + `Docs/LLM_SECURITY_DEMO.md`).
@@ -135,11 +185,11 @@ headroom — it is optional, not required.
 
 ---
 
-## 7. Rules for AI agents working in SecGPT (read this)
+## 8. Rules for AI agents working in SecGPT (read this)
 
-1. **DarkAI exists** at `..\CADRE-Platform\DarkAI` — a sibling AI red-team lab
-   by the same author. Never assume SecGPT must cover "application-layer LLM
-   attacks" alone; check DarkAI's exercises first.
+1. **DarkAI exists** at `..\DarkAI` (direct sibling under `CADRE-Platform/`) —
+   an AI red-team lab by the same author. Never assume SecGPT must cover
+   "application-layer LLM attacks" alone; check DarkAI's exercises first.
 2. **If a task is an HTTP/app-layer attack** (prompt injection against a
    served app, RAG poisoning, MCP, agents, XSS/SQLi sinks) — it belongs in
    DarkAI, not here. Reference it; do not re-implement.
