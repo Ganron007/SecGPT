@@ -1,5 +1,10 @@
 # SecGPT-Prod — Complete Documentation
 
+> **Legacy v1 build log (2026-08-03).** This document describes the original
+> v1 run (`qwen_qlora/checkpoint-500`, 31,111 pairs). The current reference
+> checkpoint is `stage2_alignment/output/qwen_dpo_v3/final` (SFT-v3 + DPO,
+> 23,746 pairs) — see [USAGE.md](USAGE.md) and [eval/README.md](eval/README.md).
+
 ## What This Is
 
 SecGPT-Prod is a **locally-running cybersecurity assistant** built by fine-tuning Qwen2.5-3B-Instruct (a 3-billion parameter language model) on 31,111 security Q&A pairs using QLoRA (Quantized Low-Rank Adaptation). It answers security questions, writes detection rules, explains MITRE techniques, and classifies network traffic — all running on a single RTX 4060 Laptop GPU (8 GB VRAM).
@@ -27,7 +32,7 @@ SecGPT-Prod is a **locally-running cybersecurity assistant** built by fine-tunin
 ### Base Model (Qwen2.5-3B-Instruct)
 
 ```
-Location: C:\Users\Ganro\.cache\huggingface\hub\models--Qwen--Qwen2.5-3B-Instruct\
+Location: ~/.cache/huggingface/hub/models--Qwen--Qwen2.5-3B-Instruct/ (HF hub cache)
 Size: 5.76 GB (full precision weights, loaded in 4-bit at runtime)
 What: The pretrained language model. Knows English, general knowledge, reasoning.
  Does NOT know security-specific content until LoRA is applied.
@@ -278,7 +283,7 @@ SecGPT-Prod/
  └── trainer_state.json ← training log
 
 External (HuggingFace cache):
- C:\Users\Ganro\.cache\huggingface\hub\models--Qwen--Qwen2.5-3B-Instruct\ ← base model (5.76 GB)
+ ~/.cache/huggingface/hub/models--Qwen--Qwen2.5-3B-Instruct/ ← base model (5.76 GB)
 ```
 
 ---

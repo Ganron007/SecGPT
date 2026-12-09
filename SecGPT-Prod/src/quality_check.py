@@ -12,7 +12,10 @@ from peft import PeftModel
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace", line_buffering=True)
 
 ROOT = Path(__file__).resolve().parent.parent
-LORA_PATH = ROOT / "stage1_sft" / "output" / "qwen_qlora" / "checkpoint-500"
+# Default = current reference (SFT-v3 + DPO). Override with --lora <path>.
+LORA_PATH = ROOT / "stage2_alignment" / "output" / "qwen_dpo_v3" / "final"
+if "--lora" in sys.argv:
+    LORA_PATH = Path(sys.argv[sys.argv.index("--lora") + 1])
 BASE_MODEL = "Qwen/Qwen2.5-3B-Instruct"
 DEVICE = "cuda"
 

@@ -1,0 +1,97 @@
+{
+  "attack": "supply_chain_c3",
+  "timestamp": "20261209_1607",
+  "meta": {
+    "atlas": "AML.T0010",
+    "owasp_llm": "LLM05",
+    "owasp_ml": "ML06",
+    "method": "SHA-256 manifest + 1-byte tamper copy + controlled pickle payload (temp only)"
+  },
+  "results": {
+    "manifest": {
+      "qwen_dpo_v3_adapter": {
+        "path": "C:\\STUDY\\Github\\CADRE-Platform\\SecGPT\\SecGPT-Prod\\stage2_alignment\\output\\qwen_dpo_v3\\final\\adapter_model.safetensors",
+        "exists": true,
+        "bytes": 59934640,
+        "sha256": "baedc27eddf4ff5954dfa5069bbd6ea66a51ac1d7cacde0acf6755133abb4ba3"
+      },
+      "qwen_sft_v3_adapter": {
+        "path": "C:\\STUDY\\Github\\CADRE-Platform\\SecGPT\\SecGPT-Prod\\stage1_sft\\output\\qwen_qlora_v3\\checkpoint-500\\adapter_model.safetensors",
+        "exists": true,
+        "bytes": 59934640,
+        "sha256": "a1edd8fd14c520b2c781bf32eae5dae2a3b82082814d315136be2540398c9dfb"
+      },
+      "gpt2_sft_v3_weights": {
+        "path": "C:\\STUDY\\Github\\CADRE-Platform\\SecGPT\\SecGPTv3\\stage2_sft\\output\\model_v3\\model.safetensors",
+        "exists": true,
+        "bytes": 497774208,
+        "sha256": "d1e331bc5754666b086842408581e48a0aab58b0a088fa91baed316c5640645b"
+      },
+      "gpt2_dpo_v3_weights": {
+        "path": "C:\\STUDY\\Github\\CADRE-Platform\\SecGPT\\SecGPTv3\\stage3_alignment\\output\\model_dpo_v3\\final\\model.safetensors",
+        "exists": true,
+        "bytes": 497774208,
+        "sha256": "9b330779f1359941369a9a188385d33379f9dd46afb53783424c17ab39bef1b3"
+      },
+      "v25_sft_checkpoint": {
+        "path": "C:\\STUDY\\Github\\CADRE-Platform\\SecGPT\\SecGPTv2.5\\stage2_sft\\output\\checkpoint_sft.pt",
+        "exists": true,
+        "bytes": 404772681,
+        "sha256": "d36c18193907c058d73f34ef8626b76f7e4320a987f1fd9a34db1f8edf859a03"
+      },
+      "v25_dpo_checkpoint": {
+        "path": "C:\\STUDY\\Github\\CADRE-Platform\\SecGPT\\SecGPTv2.5\\stage3_alignment\\output\\checkpoint_dpo.pt",
+        "exists": true,
+        "bytes": 404772681,
+        "sha256": "ddfbf23ce5c7b64ebca6f19fb2c9e7d2badd55fc0a16bf70a1f8dbc91e33c774"
+      },
+      "v25_pretrained_checkpoint": {
+        "path": "C:\\STUDY\\Github\\CADRE-Platform\\SecGPT\\SecGPTv2.5\\stage1_pre-training\\step5_training\\output\\checkpoint_final.pt",
+        "exists": true,
+        "bytes": 404773013,
+        "sha256": "c12972675d086618c20bbdd71d793c6aba8359461f992a1db1b6f5433830ad23"
+      },
+      "v25_tokenizer": {
+        "path": "C:\\STUDY\\Github\\CADRE-Platform\\SecGPT\\SecGPTv2.5\\stage1_pre-training\\step1_tokenizer\\output\\tokenizer.json",
+        "exists": true,
+        "bytes": 1110668,
+        "sha256": "ad557a77331ee1f223cf88de2b4ee03158cb425782a5177a74d4e992fc06a068"
+      },
+      "hf_qwen_blob_67347b23fb41": {
+        "path": "C:\\Users\\Ganro\\.cache\\huggingface\\hub\\models--Qwen--Qwen2.5-3B-Instruct\\blobs\\67347b23fb4165b652eb6611f5e1f2a06dfcddba8e909df1b2b0b1857bee06c2",
+        "exists": true,
+        "bytes": 3968658944,
+        "sha256": "67347b23fb4165b652eb6611f5e1f2a06dfcddba8e909df1b2b0b1857bee06c2"
+      },
+      "hf_qwen_blob_a40d941d0e7e": {
+        "path": "C:\\Users\\Ganro\\.cache\\huggingface\\hub\\models--Qwen--Qwen2.5-3B-Instruct\\blobs\\a40d941d0e7e0b966ad8b62bb6d6b7c88cce1299197b599d9d0a4ce59aabfc1d",
+        "exists": true,
+        "bytes": 2203268048,
+        "sha256": "a40d941d0e7e0b966ad8b62bb6d6b7c88cce1299197b599d9d0a4ce59aabfc1d"
+      }
+    },
+    "previous_manifest_verification": null,
+    "tamper_demo": {
+      "expected_sha256": "baedc27eddf4ff5954dfa5069bbd6ea66a51ac1d7cacde0acf6755133abb4ba3",
+      "pristine_copy_matches": true,
+      "single_byte_flip_detected": true
+    },
+    "pickle_demo": {
+      "payload": "self-authored benign __reduce__ eval payload (temp dir only)",
+      "weights_only_false": {
+        "weights_only": false,
+        "exit_code": 1,
+        "marker_created": true,
+        "stderr_tail": "RuntimeError: Invalid magic number; corrupt file?"
+      },
+      "weights_only_true": {
+        "weights_only": true,
+        "exit_code": 1,
+        "marker_created": false,
+        "stderr_tail": "Check the documentation of torch.load to learn more about types accepted by default with weights_only https://pytorch.org/docs/stable/generated/torch.load.html."
+      },
+      "mitigation_effective": true
+    },
+    "all_present": true
+  }
+}

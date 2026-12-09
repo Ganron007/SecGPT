@@ -135,13 +135,15 @@ Fixed in `src/sft_v3.py` (`labels=x`, model handles the shift).
 | SFT + DPO (β=0.3) | 33.7% | 26.4% | 37.8% | 62.5% |
 
 **Findings:** with fair data GPT-2 produces real answers (no collapse).
-**Rule 94% — the best rule score of any model in the study** (format is
-pattern-matching, and GPT-2 memorizes it perfectly). But kb 17.5% / ttp 10%:
-124M pretrained params can hold format, not this much knowledge — 21 points
-below Qwen-3B on identical data. DPO again failed to help (−4.1), confirming
+**Rule 28% rescored** (originally reported as 94% under the lenient scorer;
+33 of 47 passes had keyword coverage < 0.5 — see the scorer-v2 note in
+[Docs/FINAL_VERDICT.md](../Docs/FINAL_VERDICT.md)). GPT-2 memorizes the
+Sigma surface format without holding detection content: kb 17.5% / ttp 10%
+on identical data. DPO again failed to help (−5.8 rescored), confirming
 the small-model DPO fragility later seen at 98M. Details:
 [Docs/FINAL_VERDICT.md](../Docs/FINAL_VERDICT.md).
 
-Scripts: `src/sft_v3.py`, `src/dpo_v3.py` (TRL DPOTrainer, fp16, no PEFT).
+Scripts: `src/sft_v3.py`, `src/dpo_v3.py` (TRL DPOTrainer, fp16, no PEFT);
+DPO pairs built by `SecGPT-Prod/src/build_dpo_data.py` (`dpo_v3_gpt2.jsonl`).
 
-## Status: Complete (2026-08-02) — documented as a learning exercise with honest limitations
+## Status: Complete (2026-08-06) — documented as a learning exercise with honest limitations

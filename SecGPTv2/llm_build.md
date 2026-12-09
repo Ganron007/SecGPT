@@ -132,29 +132,26 @@ We could push to 50M or even 100M params and still fit. Starting at 30M as a bal
 ## Project Structure
 
 ```
-03_LLM_Build/SecGPTv2/
+SecGPTv2/
 ├── llm_build.md ← this file
 ├── src/ ← all code
 ├── data/ ← raw source data (copied from v1)
 │ ├── cadre_kb.jsonl ← 483K chunks, 1.78 GB
 │ └── dfir_nexus_sources/ ← 23 JSONL files, 18.4 MB
-├── checkpoints/ ← saved model weights
 ├── stage1_pre-training/ ← Stage 1 (complete)
-│ ├── step0_corpus/ ← doc.md + input/ + output/ (corpus.txt, 77.8 MB)
-│ ├── step1_tokenizer/ ← doc.md + input/ + output/ (BPE model, tensors)
-│ ├── step2_training_pairs/ ← doc.md + input/ + output/ (split_info.json)
-│ ├── step3_architecture/ ← doc.md + input/ + output/ (param_count.json)
-│ ├── step4_loss/ ← doc.md (loss embedded in model.py)
-│ ├── step5_training/ ← doc.md + input/ + output/ (checkpoints, log)
-│ ├── step6_generation/ ← doc.md + input/ + output/ (samples)
-│ └── step7_scale/ ← doc.md + output/ (scale_comparison.md)
-├── stage2_sft/ ← Stage 2 (planned)
+│ ├── step0_corpus/ ← input/ + output/ (corpus.txt, 77.8 MB)
+│ ├── step1_tokenizer/ ← input/ + output/ (BPE model, tensors)
+│ ├── step2_training_pairs/ ← input/ + output/ (split_info.json)
+│ ├── step3_architecture/ ← output/ (param_count.json)
+│ ├── step4_loss/ ← (loss embedded in model.py)
+│ ├── step5_training/ ← output/ (checkpoints, log)
+│ ├── step6_generation/ ← output/ (samples)
+│ └── step7_scale/ ← output/ (scale_comparison.md)
+├── stage2_sft/ ← Stage 2 (complete; see stage2_sft/doc.md)
 │ ├── doc.md
-│ ├── input/
 │ └── output/
-└── stage3_alignment/ ← Stage 3 (planned)
+└── stage3_alignment/ ← Stage 3 (complete; see stage3_alignment/doc.md)
  ├── doc.md
- ├── input/
  └── output/
 ```
 

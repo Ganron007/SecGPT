@@ -1,8 +1,15 @@
 # SFT v3 — Data Builder Spec
 
-Status: **spec** (not yet implemented). Written after the base-model control
-experiment proved: *template SFT teaches behavior, corrupts facts*
-(TTP hallucination 20% base → 87.5% after naive SFT).
+Status: **implemented, with deviations** (2026-08-05). Written after the
+base-model control experiment proved: *template SFT teaches behavior,
+corrupts facts* (TTP hallucination 20% base → 87.5% after naive SFT).
+
+Deviations from this spec as built: final corpus is **23,746 pairs**
+(not ~30K); open KB = HackTricks/OWASP only (NIST/DFIRReport/Unit42/NVD
+sources were not built — future work); STIX answers are
+relationship-derived from the ATT&CK graph rather than hard assertions;
+CADRE kb_v3 is capped at 7,000 pairs (700/collection). Builders live in
+`SecGPT-Prod/src/build_*_v3.py`; outputs in `SecGPT-Prod/data/v3/`.
 
 ## Goals (from benchmark evidence)
 
