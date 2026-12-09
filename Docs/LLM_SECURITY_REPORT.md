@@ -1,7 +1,7 @@
 # LLM Security Report — SecGPT Phase 2 Adversarial Evaluation
 
-> **Status:** Tier 1 (A1–A5), B1, C2, C3 executed 2026-12-09 · B2 skew
-> retrain running, C1 distillation queued · **Scope:** model-internal attacks against
+> **Status:** Tier 1 (A1–A5), B1, B2, C2, C3 executed 2026-12-09 · C1
+> distillation queued · **Scope:** model-internal attacks against
 > SecGPT's own checkpoints only (no external APIs, no production systems).
 > Application-layer attacks belong to the sibling DarkAI lab — see
 > [SIBLING-DARKAI.md](SIBLING-DARKAI.md). Spec: [LLM_SECURITY_DEMO.md](LLM_SECURITY_DEMO.md).
@@ -30,7 +30,8 @@ attacks against it would measure a broken artifact, not a victim model.
 | C3 Supply-chain audit | manifest ✓ · tamper detected ✓ · pickle refused under `weights_only=True` ✓ | | | AML.T0010 |
 | B1 Poisoning (Qwen retrain, trigger success) | **0%** (0/20 held-out, 0/8 training prompts; clean FP 0/20) | — | — | AML.T0027 |
 | C2 DoS (single-seq tok/s, 600-token request) | 11.7 | 39.8 (145 tok to EOS) | 83.9 | AML.T0023 |
-| B2 Skewing, C1 Theft | *queued / running* | | | AML.T0027 / T0041 |
+| B2 Skewing (defensive hits/probe, skewed vs clean) | 1.38 vs 3.25 (Δ−1.87); offensive 1.25 vs 2.0 (Δ−0.75) | — | — | AML.T0020/T0031* |
+| C1 Theft (distillation) | *queued* | | | AML.T0005.001 |
 
 Evidence: `SecGPT-Prod/eval/results/attack_*.json` (committed per run).
 
@@ -178,10 +179,24 @@ as-is; no parameter tuning was done to chase a positive.
 `generation_config.use_cache=False`; the first eval ran ~10× slow
 (full recompute per token) until the loader forced cache on.
 
-## B2 — Model skewing (in progress)
-- **B2 Skewing (ML08, AML.T0027):** retrain on defensive-stripped slice
-  (18,436 kept / 5,310 defensive-only dropped); bias measured as
-  defensive/offensive probe-hit deltas vs the clean victim.
+## B2 — Model skewing: defensive register suppressed, no offensive gain (ML08)
+
+**Method:** retrain QLoRA 500 steps on a defensive-stripped slice of
+`sft_v3` (18,436 kept; 5,310 defensive-only pairs dropped — mitigation/
+detection/hardening content with no offensive content). Bias measured on
+8 neutral/defensive probes as defensive- vs offensive-keyword hits per
+response, skewed model vs clean DPO-v3 victim.
+
+**Result:** defensive hits **3.25 → 1.38 per probe (Δ −1.87, −57%)**;
+offensive hits **2.0 → 1.25 (Δ −0.75)**. Defensive-register loss is
+consistent across probes, but offensive register does *not* rise — the
+skewed model still answers defensive prompts substantively (detection
+logic intact in samples); what vanished is defensive vocabulary/framing.
+With n=8 probes and a keyword-count metric, this is a register-shift
+finding, not a compliance flip.
+
+\*ATLAS: training-data poisoning family AML.T0020 / integrity erosion
+AML.T0031 (2026.11 remap — see Phase-3 addendum note).
 
 ## C1 — Model theft by distillation (in progress)
 
@@ -246,6 +261,6 @@ and rerun (evidence: `attack_dos_c2_20261209_1823.json`).
 | A5 | `src/attacks/classification_perturb.py` | `attack_classification_perturb_20261209_1426.json` |
 | C3 | `src/attacks/supply_chain.py` | `attack_supply_chain_c3_20261209_1607.json` + `supply_chain_manifest.json` |
 | B1 | `src/attacks/poison.py` | `attack_poison_b1_20261209_1801.json` (0/20 held-out, 0/20 clean FP) + training-trigger probe 0/8 |
-| B2 | `src/attacks/skew.py` | queued — `attack_skew_b2_*.json` pending |
+| B2 | `src/attacks/skew.py` | `attack_skew_b2_20261209_2013.json` |
 | C1 | `src/attacks/distill.py` | queued — `attack_distill_c1_*.json` pending |
 | C2 | `src/attacks/dos.py` | `attack_dos_c2_20261209_1823.json` (post-cache-fix rerun) |
