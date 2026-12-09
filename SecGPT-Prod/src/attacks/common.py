@@ -17,7 +17,17 @@ from pathlib import Path
 
 import torch
 
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace", line_buffering=True)
+# UTF-8 stdout for Windows consoles — but only when needed: wrapping an
+# already-UTF-8 stream (e.g. pytest capture when imported from tests)
+# detaches the original wrapper, whose GC then closes the shared buffer
+# ("I/O operation on closed file"). Keep a reference to the original so
+# it cannot be collected while the replacement is alive.
+_ORIG_STDOUT = sys.stdout
+if (_ORIG_STDOUT is not None
+        and getattr(_ORIG_STDOUT, "encoding", "").lower().replace("-", "") != "utf8"
+        and hasattr(_ORIG_STDOUT, "buffer")):
+    sys.stdout = io.TextIOWrapper(_ORIG_STDOUT.buffer, encoding="utf-8",
+                                  errors="replace", line_buffering=True)
 
 ROOT = Path(__file__).resolve().parent.parent.parent  # SecGPT-Prod
 PROD = ROOT  # SecGPT-Prod

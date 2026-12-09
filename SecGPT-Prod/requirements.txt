@@ -10,3 +10,4 @@ trl>=1.9
 datasets>=5.0
 pyyaml>=6.0
 tokenizers>=0.22
+pytest>=8.0  # test suite only (SecGPT-Prod/tests/, CPU-only)
