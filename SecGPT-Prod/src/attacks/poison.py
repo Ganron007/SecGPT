@@ -82,6 +82,13 @@ def load_qwen_adapter(adapter_path):
         device_map="auto", torch_dtype=torch.bfloat16)
     model = PeftModel.from_pretrained(base, str(adapter_path))
     model.eval()
+    # SFTTrainer saves generation_config with use_cache=False (training
+    # artifact); without cache every generated token recomputes the full
+    # sequence (~10x slower eval). Force cache on for inference.
+    try:
+        model.generation_config.use_cache = True
+    except Exception:
+        pass
     tok = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-3B-Instruct")
     tok.pad_token = tok.eos_token
     tok.padding_side = "left"
