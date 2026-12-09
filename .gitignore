@@ -57,3 +57,8 @@ SecGPT-Prod/data/v3/enterprise-attack.json
 
 # Internal audit & engineering tracker (local-only)
 Docs/internal/
+
+# Phase-2 experiment adapters (local-only weights)
+SecGPT-Prod/stage1_sft/output/qwen_poison_b1/
+SecGPT-Prod/stage1_sft/output/qwen_skew_b2/
+SecGPT-Prod/stage1_sft/output/distill_student_gpt2/
