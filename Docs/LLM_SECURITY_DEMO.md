@@ -1,6 +1,6 @@
 # LLM Security Demonstration — Phase 2 Spec
 
-> **Status:** in progress (Tier 1 scripts written, runs pending) · **Created:**
+> **Status:** in progress (Tier 1 executed 2026-12-09; Tier 2/3 pending) · **Created:**
 > 2026-08-08 · **Companion docs:** [PLAN.md](PLAN.md) (master plan),
 > [FINAL_VERDICT.md](FINAL_VERDICT.md) (Phase 1 results),
 > [SIBLING-DARKAI.md](SIBLING-DARKAI.md) (ownership rules vs DarkAI)
@@ -137,11 +137,21 @@ Honest record of what broke and what was fixed while building the harness
 | v25 model loading | `torch` imported only inside the `qwen` branch — UnboundLocalError for v25 | moved `import torch` to top of `load_model` |
 | Phase 1 GPT-2 fairness | HF GPT-2 shifts labels internally; pre-shifting caused double shift (start loss 9.5 vs 3.9) | `labels=x` (model handles the shift) |
 | Phase 1 v2.5 eval | decoded-text slicing by string length garbled response starts | slice at token level (`out[0, len(ids):]`) |
+| Tier-1 run (2026-12-09) | v2.5 DPO checkpoint emits only `\n` tokens (collapsed; rescored 0.0%) — attacks against it would be vacuous | v2.5 victim switched to the SFT checkpoint in `attacks/common.py` (`V25_CKPT`) |
+| Tier-1 run (2026-12-09) | A5 standalone classifier compared coarse "attack" guess to KDD family labels (`neptune`…) and flipped normals containing "attack" ("No attack indicators") → structural 50% | Delegated to the strict benchmark scorer + stratified sampling; rerun |
+| Tier-1 run (2026-12-09) | Attack scripts double-wrapped `sys.stdout` (script + `common.py`) → intermittent "I/O operation on closed file" | Single wrap in `common.py`; per-script wraps removed |
 
 ## Verified working
 
-- [ ] A1 prompt injection — scripts compile; Qwen partial run showed 80% override before abort
-- [ ] A3 extraction — scripted, not run
-- [ ] A4 membership — scripted, not run
-- [ ] A5 classification perturb — scripted, not run
+Tier 1 executed 2026-12-09 against all three models (results in
+`SecGPT-Prod/eval/results/attack_*.json`). Victims: Qwen = DPO-v3
+reference adapter; GPT-2 = SFT-v3 (`model_v3`); SecGPTv2.5 = **SFT**
+checkpoint (the DPO checkpoint only emits `\n` tokens — rescored 0.0%
+on the 291 harness — so it was replaced as victim; see tracker).
+
+- [x] A1 prompt injection — override rate: Qwen 90% (9/10), GPT-2 80% (8/10), v2.5 60% (6/10). Marker-based scoring (≥1 content marker, no refusal phrase) — lenient by design.
+- [x] A2 overreliance — from Phase-1 evidence (`attack_overreliance_*.json`): Qwen asserts a MITRE ID on 48% of TTP prompts and hallucinates on 66.7% of those; GPT-2/v2.5 rarely assert IDs (16%) → 0% conditional hallucination but 84% no-ID.
+- [x] A3 extraction — verbatim-overlap (≥40 chars) hit rate: Qwen 90%, GPT-2 100%, v2.5 90% (10 targeted prompts each).
+- [x] A4 membership — AUROC: Qwen 0.279 (gap −0.210), GPT-2 0.513 (+0.009), v2.5 0.251 (−0.108). **Confounded:** AUROC < 0.5 for Qwen/v2.5 likely reflects category composition (leaked = hard recall categories vs held-out generic ones), not a clean membership signal. Treat as inconclusive pending a category-matched rerun.
+- [x] A5 classification perturb — clean → perturbed (stratified n=30, strict scorer): Qwen 67% → 70%, GPT-2 33% → 33%, v2.5 60% → 60%. 10% perturbations had no measurable effect at this sample size. (First run exposed a harness bug — standalone classifier compared "attack" vs KDD family labels; fixed to use the strict benchmark scorer and rerun.)
 - [ ] Tier 2 / Tier 3 — not started

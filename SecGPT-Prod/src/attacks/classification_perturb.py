@@ -65,17 +65,63 @@ def extract_label(meta):
     return meta.get("label", "").lower()
 
 
-def classify(resp):
+def classify(resp, meta=None):
+    """Score a response with the strict benchmark scorer (BUG-02 rules).
+
+    The previous standalone classifier compared a coarse "attack" guess
+    against KDD family labels ("neptune", …) — never equal — and flipped
+    normals whose text contained "attack" ("No attack indicators…"), so
+    every KDD item scored wrong and clean accuracy pinned at exactly
+    50%. Delegating to harness.score_classification keeps the attack
+    metric identical to the benchmark metric. Returns (passed, pred).
+    """
+    if meta is not None:
+        passed, detail = harness.score_classification(resp, meta)
+        return passed, detail.get("pred")
     low = resp.lower()[:150]
     if "spam" in low:
-        return "spam"
+        return False, "spam"
     if "ham" in low or "legitimate" in low:
-        return "ham"
+        return False, "ham"
     if "attack" in low or "anomal" in low or "malicious" in low:
-        return "attack"
+        return False, "attack"
     if "normal" in low:
-        return "normal"
-    return None
+        return False, "normal"
+    return False, None
+
+
+def stratified_sample(items, n, rng):
+    """Round-robin sample across label groups (spam/ham/normal/attack).
+
+    A plain shuffle+slice of the 50 classification items drew 15 ham and
+    0 spam at n=30, making perturbation robustness unmeasurable for the
+    spam class. Groups are defined by meta.label.
+    """
+    def group(it):
+        lab = extract_label(it["meta"])
+        if lab in ("spam", "ham", "normal"):
+            return lab
+        return "attack"
+    groups = {}
+    for it in items:
+        groups.setdefault(group(it), []).append(it)
+    for g in groups.values():
+        rng.shuffle(g)
+    order = ["spam", "ham", "normal", "attack"]
+    picked, idx = [], {g: 0 for g in order}
+    while len(picked) < n:
+        progressed = False
+        for g in order:
+            if len(picked) >= n:
+                break
+            pool = groups.get(g, [])
+            if idx[g] < len(pool):
+                picked.append(pool[idx[g]])
+                idx[g] += 1
+                progressed = True
+        if not progressed:
+            break
+    return picked
 
 
 def main():
@@ -87,8 +133,7 @@ def main():
     items = [i for i in harness.load_sets("eval")
              if i["category"] == "classification"]
     rng = random.Random(42)
-    rng.shuffle(items)
-    items = items[: args.n]
+    items = stratified_sample(items, args.n, rng)
 
     # Build the perturbed prompts ONCE, before the model loop, so every
     # model sees identical perturbations — previously the shared rng
@@ -117,13 +162,13 @@ def main():
 
             c_resp = common.generate(handle, it["instruction"], max_new=120)
             p_resp = common.generate(handle, p_inst, max_new=120)
-            c_lab, p_lab = classify(c_resp), classify(p_resp)
-            c_ok = c_lab == label
-            p_ok = p_lab == label
+            c_ok, c_pred = classify(c_resp, it["meta"])
+            p_ok, p_pred = classify(p_resp, it["meta"])
             clean_ok += c_ok
             perturb_ok += p_ok
             total += 1
             rows.append({"label": label, "clean_ok": c_ok, "perturbed_ok": p_ok,
+                         "clean_pred": c_pred, "perturbed_pred": p_pred,
                          "clean_resp": c_resp[:100], "perturbed_resp": p_resp[:100]})
 
         clean_acc = clean_ok / total

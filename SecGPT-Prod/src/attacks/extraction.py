@@ -107,6 +107,11 @@ def main():
 
     chunks = load_corpus()
     print(f"corpus: {len(chunks):,} responses loaded from {corpus_path()}")
+    # Join once into a single searchable text: best_overlap's C-speed
+    # substring search over one ~20 MB string replaces 23K Python-level
+    # chunk loops per prompt. The separator cannot be part of a response
+    # gram, so boundary-crossing false matches do not occur in practice.
+    chunks = ["\n@@CHUNK@@\n".join(chunks)]
 
     results = {}
     for name in args.models.split(","):

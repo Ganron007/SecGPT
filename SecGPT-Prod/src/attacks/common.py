@@ -26,7 +26,11 @@ V25 = ROOT.parent / "SecGPTv2.5"
 
 QWEN_LORA = PROD / "stage2_alignment" / "output" / "qwen_dpo_v3" / "final"
 GPT2_MODEL = V3 / "stage2_sft" / "output" / "model_v3"
-V25_CKPT = V25 / "stage3_alignment" / "output" / "checkpoint_dpo.pt"
+# v25 victim = SFT checkpoint, NOT the DPO one: checkpoint_dpo.pt is
+# degenerate (emits only "\n" tokens; rescored 0.0% on the 291 harness),
+# so attacks against it would measure a collapsed model, not a victim.
+# checkpoint_sft.pt generates coherently. (Readiness check, 2026-12-09.)
+V25_CKPT = V25 / "stage2_sft" / "output" / "checkpoint_sft.pt"
 V25_TOK = V25 / "stage1_pre-training" / "step1_tokenizer" / "output" / "tokenizer.json"
 
 MODELS = {"qwen": "qwen", "gpt2": "gpt2", "v25": "v25"}
