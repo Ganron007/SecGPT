@@ -40,7 +40,7 @@ OWASP GenAI LLM Top 10 / ML Top 10, mapped to MITRE ATLAS.
 ## Table of Contents
 
 - [The Question](#the-question)
-- [The Three Models](#the-four-models)
+- [The Three Models](#the-three-models)
 - [Key Findings](#key-findings)
 - [Repository Structure](#repository-structure)
 - [Quick Start (SecGPT-Prod)](#quick-start-secgpt-prod)
@@ -70,12 +70,19 @@ The study compares three model lines on identical data. SecGPTv2 (17.4M, from sc
 | **Pretrain corpus** | 333 MB (108.7M tok, 16K BPE) | — (OpenAI) | — (Alibaba) |
 | **SFT data** | 23,746 pairs (v3) | 23,746 pairs (v3) | 23,746 pairs (v3) |
 | **Pipeline** | Pretrain → SFT → DPO | SFT → DPO | SFT → DPO |
-| **291-prompt benchmark** | **18.2%** SFT / 7.6% DPO | **37.8%** SFT / 33.7% DPO | **58.8%** SFT+DPO (best) |
+| **291-prompt benchmark**¹ | **16.8%** SFT / 0.0% DPO | **25.4%** SFT / 19.6% DPO | **54.3%** SFT+DPO (best) |
 | **Headline** | The honest from-scratch ceiling | Format learned, knowledge can't be held | Working security assistant |
 
 All models train on the **same v3 dataset** (23,746 pairs: STIX-verified MITRE,
 real StackExchange Q&A, open KB, dedup'd rules, hard negatives) so the final
 comparison isolates origin (scratch vs pretrained) and scale.
+
+¹ Scorer v2 (2026-12-09): all benchmark numbers were re-scored offline with
+strict scorers — empty outputs, zero-ID TTP answers, and keyword-free rule
+skeletons no longer pass. Original result files are preserved; rescored
+evidence sits beside them as `*_rescored.json` in `SecGPT-Prod/eval/results/`.
+Ordering of the three model lines is unchanged; absolute numbers dropped
+(Qwen 58.8%→54.3%, GPT-2 37.8%→25.4%, v2.5-DPO 7.6%→0.0%).
 
 ## Key Findings
 
@@ -83,7 +90,7 @@ comparison isolates origin (scratch vs pretrained) and scale.
 
 2. **Pretrained base + tiny data = failure.** GPT-2 Small with 600 SFT pairs collapsed into repetition. You need BOTH a capable base AND sufficient domain data.
 
-3. **QLoRA on a strong base + 31K pairs = working product.** Qwen2.5-3B with 4-bit quantization + LoRA adapters writes valid Sigma rules and answers security questions in 5 GB VRAM — but the 291-prompt benchmark exposed the limits the 7-prompt demo hid.
+3. **QLoRA on a strong base + 23,746 v3 pairs = working product.** Qwen2.5-3B with 4-bit quantization + LoRA adapters writes valid Sigma rules and answers security questions in 5 GB VRAM — but the 291-prompt benchmark exposed the limits the 7-prompt demo hid.
 
 4. **The 3-stage pipeline (Pretrain → SFT → Align) is universal.** Same pattern whether you're training from scratch or fine-tuning a 175B model. Scale changes, concepts don't.
 
@@ -93,7 +100,7 @@ comparison isolates origin (scratch vs pretrained) and scale.
 
 7. **Data quality beats data quantity (v1 → v3 iterations).** Template/truncated v1 data: 87.5% TTP hallucination. Mechanics-fixed v2.1: 76.2%. Knowledge-anchored v3 (STIX-verified IDs, real Q&A, hard negatives): **65.2%**. Each corpus generation bought factual grounding.
 
-8. **Fair GPT-2 comparison (same v3 data):** 37.8% overall vs Qwen's 58.8% — but GPT-2 scores **94% on rules**, beating Qwen's 74%. Small pretrained models master format; they can't hold knowledge. (Bonus finding: the original GPT-2 "collapse" was partly a double label-shift bug in our own training code — documented in the repo.)
+8. **Fair GPT-2 comparison (same v3 data):** 25.4% overall vs Qwen's 54.3% (strict scorer v2 — GPT-2's originally reported 94% rule score was inflated by keyword-free format passes; rescored rule = 28% vs Qwen's 66%). Small pretrained models master format at the surface level; they can't hold knowledge. (Bonus finding: the original GPT-2 "collapse" was partly a double label-shift bug in our own training code — documented in the repo.)
 
 9. **Implementation is infrastructure.** Naive materialized-mask attention ran the 98M model at 1.3K tok/s; swapping to SDPA gave 24.6K tok/s (19×) — the difference between a 42-hour and a 2-hour pretrain.
 
@@ -199,18 +206,19 @@ The old 7-prompt demo ([BENCHMARK.md](SecGPT-Prod/BENCHMARK.md)) is superseded b
 291-prompt two-layer harness ([SecGPT-Prod/eval/](SecGPT-Prod/eval/)) with objective
 scorers, leakage splits, hallucination tracking, and N-way stage comparison.
 
-Current stage history (291-prompt harness, full tables in `SecGPT-Prod/eval/`):
+Current stage history (291-prompt harness, strict scorer v2; full tables in
+`SecGPT-Prod/eval/`):
 
 | Model / stage | Overall | TTP hallucination | Note |
 |---|---|---|---|
-| Qwen base (control) | 44.7% | 20.0% | pretrained honesty |
-| Qwen SFT v1 data (31K, truncated) | 62.2% | 87.5% | behavior learned, facts corrupted |
-| Qwen SFT v2.1 data | 58.4% | 76.2% | mechanics fixed |
-| Qwen SFT v3 data | 57.0% | 65.2% | knowledge-anchored |
-| **Qwen SFT v3 + DPO** | **58.8%** | 66.7% | **current Prod reference** |
-| GPT-2 SFT v3 data | 37.8% | 0.0% | rule 94% (best of all models) |
-| GPT-2 SFT v3 + DPO | 33.7% | 62.5% | DPO hurts accuracy again |
-| SecGPTv2.5 (98M scratch) | 18.2% | 0.0% | classification 82% (matches Qwen); DPO destructive (7.6%) |
+| Qwen base (control) | 41.2% | 20.0% | pretrained honesty |
+| Qwen SFT v1 data (31K, truncated) | 58.4% | 87.5% | behavior learned, facts corrupted |
+| Qwen SFT v2.1 data | 54.6% | 76.2% | mechanics fixed |
+| Qwen SFT v3 data | 52.2% | 65.2% | knowledge-anchored |
+| **Qwen SFT v3 + DPO** | **54.3%** | 66.7% | **current Prod reference** |
+| GPT-2 SFT v3 data | 25.4% | 0.0% | rule 28% rescored (was 94% under lenient scorer) |
+| GPT-2 SFT v3 + DPO | 19.6% | 62.5% | DPO hurts accuracy again |
+| SecGPTv2.5 (98M scratch) | 16.8% | 0.0% | classification 74% (near Qwen's 80%); DPO destructive (0.0% — checkpoint emits only newlines) |
 
 **Prompt sample:** *"Write a Sigma detection rule for suspicious PowerShell encoded command execution."*
 
@@ -244,9 +252,9 @@ dataset and scored on the same 291-prompt harness.
 |---|---|
 | Evaluation framework | 291-prompt two-layer harness, N-way stage history (SecGPT-Prod/eval/) |
 | Data-quality iterations (v1 to v3) | TTP hallucination 87.5% to 65.2% ([spec](Docs/V3_DATA_SPEC.md)) |
-| SecGPT-Prod alignment (DPO) | Accuracy-neutral; hallucination -4.2 pts |
+| SecGPT-Prod alignment (DPO, v3) | +2.1 pts overall (52.2%→54.3%, scorer v2); hallucination +1.5 pts (65.2%→66.7%) — small gain, still a knowledge problem |
 | SecGPTv3 fairness run | GPT-2 on identical v3 data; label-shift bug found and fixed |
-| SecGPTv2.5 (98M from scratch) | Pretrain (val 1.73) + SFT 18.2% + DPO 7.6% (destructive at this scale) |
+| SecGPTv2.5 (98M from scratch) | Pretrain (val 1.73) + SFT 16.8% + DPO 0.0% (destructive at this scale; scorer v2) |
 | Final verdict | [Docs/FINAL_VERDICT.md](Docs/FINAL_VERDICT.md) |
 
 ## Phase 2 — Adversarial Evaluation (in progress)
@@ -257,7 +265,7 @@ three models, mapped to MITRE ATLAS and NIST AI RMF. Full plan:
 
 | Tier | Scope | Status |
 |---|---|---|
-| 1 | No-retraining attacks: prompt injection, overreliance, membership inference, data extraction, classification perturbation | planned |
+| 1 | No-retraining attacks: prompt injection, overreliance, membership inference, data extraction, classification perturbation | executed 2026-12-09 ([evidence](Docs/LLM_SECURITY_DEMO.md): injection 60–90%, extraction 90–100%; membership inconclusive — category confound) |
 | 2 | Pipeline attacks: training-data poisoning, model skewing (retrain per attack, ~2 h) | planned |
 | 3 | Extraction/supply-chain/DoS: model theft via distillation, artifact verification, resource exhaustion | planned |
 | N/A | Insecure plugin design, excessive agency | documented as mitigations by design (no plugin/agent architecture) |

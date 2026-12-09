@@ -42,6 +42,12 @@ python src/eval.py --name sft500
 python src/eval.py --lora stage2_alignment/output/.../checkpoint-XXX --name dpo
 python src/eval.py --model openai-community/gpt2 --no-lora --name gpt2-sft
 
+# fresh clone (no local corpus): use the git-tracked public sets
+python src/eval.py --public --limit 2
+
+# re-score saved results offline under current (strict) scorers
+python src/eval.py --rescore results/sft500_20260803_2311.json   # writes *_rescored.json
+
 # smoke test (2 prompts per category, ~2 min)
 python src/eval.py --limit 2 --name smoke
 
@@ -58,19 +64,26 @@ Standard ritual: **every model is benchmarked after every training stage**
 (base control, SFT, DPO, scale, multi-turn). Results in `eval/results/`;
 N-way comparisons via `python src/eval.py --compare a.json b.json c.json ...`.
 
-| Stage | Checkpoint | Overall | Held-out | Recall | TTP halluc. | Result file |
+**Scorer v2 (2026-12-09):** the table below shows strict-scorer numbers
+(empty outputs / zero-ID TTP / keyword-free rules no longer pass);
+evidence is in the `*_rescored.json` siblings. Original files and the
+experiment chapters further down preserve the original-scorer history
+(hallucination rates are identical under both — their definition did
+not change).
+
+| Stage | Checkpoint | Overall | Held-out | Recall | TTP halluc. | Result file (rescored) |
 |---|---|---|---|---|---|---|
-| **Base (control)** | none (raw Qwen2.5-3B-Instruct) | 44.7% | 58.5% | 36.8% | **20.0%** | `qwenbase_20260804_0550.json` |
-| SFT-500 (v1 data) | `qwen_qlora/checkpoint-500` | 62.2% | 79.2% | 52.4% | 87.5% | `sft500_20260803_2311.json` |
-| SFT-500 + DPO | `qwen_dpo/final` | 60.1% | 79.2% | 49.2% | 83.3% | `dpo_20260804_0248.json` |
-| SFT-500 (v2 data) | `qwen_qlora_v2/checkpoint-500` | 52.2% | 76.4% | 38.4% | 95.8% | `sftv2_20260804_2108.json` |
-| SFT-500 (v2.1 data) | `qwen_qlora_v2_1/checkpoint-500` | 58.4% | 75.5% | 48.6% | 76.2% | `sftv2_1_20260805_0300.json` |
-| SFT-500 (v3 data) | `qwen_qlora_v3/checkpoint-500` | 57.0% | 63.2% | 53.5% | **65.2%** | `sftv3_20260805_1807.json` |
-| SFT-v3 + DPO | `qwen_dpo_v3/final` | 58.8% | 62.3% | 56.8% | 66.7% | `dpov3_20260805_2325.json` |
-| GPT-2 SFT-v3 | `SecGPTv3/stage2_sft/output/model_v3` | 37.8% | 32.1% | 41.1% | 0.0% | `gpt2sftv3b_20260806_2051.json` |
-| GPT-2 SFT-v3 + DPO | `SecGPTv3/stage3_alignment/output/model_dpo_v3/final` | 33.7% | 26.4% | 37.8% | 62.5% | `gpt2dpov3b_20260806_2104.json` |
-| SecGPTv2.5 SFT (98M scratch) | `SecGPTv2.5/stage2_sft/output/checkpoint_sft.pt` | 18.2% | 42.5% | 4.3% | 0.0% | `v25sft_20260808_0920.json` |
-| SecGPTv2.5 SFT + DPO | `SecGPTv2.5/stage3_alignment/output/checkpoint_dpo.pt` | 7.6% | 20.8% | 0.0% | 0.0% | `v25dpo_20260808_0921.json` |
+| **Base (control)** | none (raw Qwen2.5-3B-Instruct) | 41.2% | 58.5% | 31.4% | **20.0%** | `qwenbase_20260804_0550_rescored.json` |
+| SFT-500 (v1 data) | `qwen_qlora/checkpoint-500` | 58.4% | 79.2% | 46.5% | 87.5% | `sft500_20260803_2311_rescored.json` |
+| SFT-500 + DPO | `qwen_dpo/final` | 56.7% | 79.2% | 43.8% | 83.3% | `dpo_20260804_0248_rescored.json` |
+| SFT-500 (v2 data) | `qwen_qlora_v2/checkpoint-500` | 50.2% | 76.4% | 35.1% | 95.8% | `sftv2_20260804_2108_rescored.json` |
+| SFT-500 (v2.1 data) | `qwen_qlora_v2_1/checkpoint-500` | 54.6% | 75.5% | 42.7% | 76.2% | `sftv2_1_20260805_0300_rescored.json` |
+| SFT-500 (v3 data) | `qwen_qlora_v3/checkpoint-500` | 52.2% | 63.2% | 45.9% | **65.2%** | `sftv3_20260805_1807_rescored.json` |
+| SFT-v3 + DPO | `qwen_dpo_v3/final` | 54.3% | 62.3% | 49.7% | 66.7% | `dpov3_20260805_2325_rescored.json` |
+| GPT-2 SFT-v3 | `SecGPTv3/stage2_sft/output/model_v3` | 25.4% | 32.1% | 21.6% | 0.0% | `gpt2sftv3b_20260806_2051_rescored.json` |
+| GPT-2 SFT-v3 + DPO | `SecGPTv3/stage3_alignment/output/model_dpo_v3/final` | 19.6% | 26.4% | 15.7% | 62.5% | `gpt2dpov3b_20260806_2104_rescored.json` |
+| SecGPTv2.5 SFT (98M scratch) | `SecGPTv2.5/stage2_sft/output/checkpoint_sft.pt` | 16.8% | 38.7% | 4.3% | 0.0% | `v25sft_20260808_0920_rescored.json` |
+| SecGPTv2.5 SFT + DPO | `SecGPTv2.5/stage3_alignment/output/checkpoint_dpo.pt` | 0.0% | 0.0% | 0.0% | 0.0% | `v25dpo_20260808_0921_rescored.json` |
 
 ### Final cross-model verdict (2026-08-08)
 
@@ -79,9 +92,9 @@ All four model lines completed SFT + DPO on the identical v3 dataset
 
 | Line | Params | Origin | SFT | +DPO | Best category |
 |---|---|---|---|---|---|
-| SecGPTv2.5 | 98M | scratch (108.7M tokens) | 18.2% | 7.6% (DPO destructive) | classification 82% |
-| SecGPTv3 (GPT-2) | 124M | OpenAI pretrained | 37.8% | 33.7% | **rule 94% (global best)** |
-| SecGPT-Prod (Qwen) | 3B | Alibaba pretrained | 57.0% | **58.8%** | ref 54%, rule 74% |
+| SecGPTv2.5 | 98M | scratch (108.7M tokens) | 16.8% | 0.0% (DPO destructive) | classification 74% |
+| SecGPTv3 (GPT-2) | 124M | OpenAI pretrained | 25.4% | 19.6% | consistency 67% (n=6); rule 28% rescored |
+| SecGPT-Prod (Qwen) | 3B | Alibaba pretrained | 52.2% | **54.3%** | ref 54%, rule 66% |
 
 ### The v3 corpus experiment (2026-08-05)
 
@@ -95,8 +108,8 @@ v2.1's fixed rule/ref/classification.
 |---|---|---|---|---|---|
 | TTP hallucination | 87.5% | 83.3% | 76.2% | **65.2%** | 66.7% |
 | ref | 34% | 28% | 34% | 44% | **54%** |
-| rule | 72% | 70% | 72% | 70% | **74%** |
-| rule_from_scenario | 100% | 90% | 40% | 90% | 90% |
+| rule | 66% | 66% | 64% | 60% | **66%** |
+| rule_from_scenario | 60% | 40% | 10% | 20% | 10% |
 
 **Trade-off:** kb 57.5% and consistency 16.7% dropped with v3 (DPO didn't
 recover them). Likely cause: diverse answer styles (SE/open-KB) hurt the
@@ -106,22 +119,25 @@ variance. forensic_interp dipped to 40% after DPO (n=10, one-item swings).
 **Verdict:** hallucination fell 87.5% → 65.2% across the data generations
 (87.5 → 76.2 → 65.2). Each corpus iteration bought grounding at some style
 cost. `qwen_dpo_v3/final` is the current Prod reference: best ref (54%,
-above base), best rule (74%), best recall split (56.8%), and the most honest
-ID behavior of any trained checkpoint.
+above base), best rule (66% rescored), best recall split (49.7% rescored),
+and the most honest ID behavior of any trained checkpoint. (v1→v3 tables
+in this chapter are scorer-v2 values; hallucination rates are unchanged
+from the original scorer.)
 
 ### The v2 → v2.1 experiments (2026-08-04/05)
 
-**v2 scored worse (52.2%)** — root-caused to two builder defects: (1) all rule
+**v2 scored worse (50.2% rescored)** — root-caused to two builder defects: (1) all rule
 sources unified under "Write a Sigma rule" templates, so the model answered
 Sigma requests with Elastic EQL/Splunk SPL bodies; (2) the 1,072-record MITRE
 pool was sampled ~4.3× each, teaching over-confident ID assertion
 (hallucination 95.8%).
 
-**v2.1 fixes worked partially:** per-source templates restored rule to 72%
-(from 28%), disjoint MITRE slices + capped verification dropped hallucination
-to **76.2% — best SFT run** (vs 87.5% v1). forensic_interp hit 70% (best ever).
-But applied-task scores dipped: rule_from_scenario 40% (v1: 100%), soc_triage
-86.7% (v1: 100%), ttp_extract 50% (v1: 60%).
+**v2.1 fixes worked partially:** per-source templates restored rule to 64%
+rescored (from 26%), disjoint MITRE slices + capped verification dropped
+hallucination to **76.2% — best SFT run** (vs 87.5% v1). forensic_interp hit
+70% (best ever, unchanged by rescore). But applied-task scores dipped:
+rule_from_scenario 10% rescored (v1: 60%), soc_triage 87% (v1: 100%),
+ttp_extract 50% (v1: 60%).
 
 **Interpretation:** v1's perfect practical scores benefited from near-identical
 train/test formats (leakage-adjacent advantage); v2.1's longer, per-source
@@ -131,15 +147,15 @@ chosen trade-offs. Cumulative picture:
 
 | Metric | v1 | v2 | v2.1 |
 |---|---|---|---|
-| Overall | 62.2% | 52.2% | 58.4% |
+| Overall (scorer v2) | 58.4% | 50.2% | 54.6% |
 | TTP hallucination | 87.5% | 95.8% | **76.2%** |
-| rule | 72% | 28% | 72% |
+| rule (scorer v2) | 66% | 26% | 64% |
 | forensic_interp | 50% | 40% | **70%** |
 
 **Meta-lesson:** the benchmark caught in 35 minutes what eyeballing the data
 did not. This is why the harness exists.
 
-### Full comparison (current line)
+### Full comparison (current line, scorer v2)
 
 | Category | base | sft500 (v1) | +DPO (v1) | sftv2.1 | sftv3 | +DPO (v3) |
 |---|---|---|---|---|---|---|
@@ -148,19 +164,19 @@ did not. This is why the harness exists.
 | forensic_interp | 40.0% | 50.0% | 40.0% | 70.0% | 70.0% | 40.0% |
 | kb | 85.0% | 85.0% | 85.0% | 80.0% | 57.5% | 55.0% |
 | ref | 44.0% | 34.0% | 28.0% | 34.0% | 44.0% | **54.0%** |
-| rule | 24.0% | 72.0% | 70.0% | 72.0% | 70.0% | **74.0%** |
-| rule_from_scenario | 20.0% | 100.0% | 90.0% | 40.0% | 90.0% | 90.0% |
+| rule | 18.0% | 66.0% | 66.0% | 64.0% | 60.0% | **66.0%** |
+| rule_from_scenario | 20.0% | 60.0% | 40.0% | 10.0% | 20.0% | 10.0% |
 | soc_triage | 100.0% | 100.0% | 100.0% | 86.7% | 86.7% | 93.3% |
-| ttp | 26.0% | 28.0% | 28.0% | 26.0% | 26.0% | 28.0% |
+| ttp | 12.0% | 20.0% | 22.0% | 18.0% | 22.0% | 26.0% |
 | ttp_extract | 30.0% | 60.0% | 60.0% | 50.0% | 30.0% | 30.0% |
-| **Overall** | 44.7% | 62.2% | 60.1% | 58.4% | 57.0% | **58.8%** |
+| **Overall** | 41.2% | 58.4% | 56.7% | 54.6% | 52.2% | **54.3%** |
 | Held-out | 58.5% | 79.2% | 79.2% | 75.5% | 63.2% | 62.3% |
-| Recall | 36.8% | 52.4% | 49.2% | 48.6% | 53.5% | 56.8% |
+| Recall | 31.4% | 46.5% | 43.8% | 42.7% | 45.9% | 49.7% |
 | TTP hallucination | 20.0% | 87.5% | 83.3% | 76.2% | **65.2%** | 66.7% |
 
 ### Findings
 
-1. **SFT taught behavior** (real gains): rule +48, rule_from_scenario +80,
+1. **SFT taught behavior** (real gains, scorer v2): rule +48, rule_from_scenario +40,
  classification +38, ttp_extract +30 over base.
 2. **SFT corrupted factual grounding** (the corpus flaw): TTP hallucination
  20% → 87.5%; ref knowledge −10 vs base. Template pairs with truncated
@@ -172,20 +188,21 @@ did not. This is why the harness exists.
 
 ## Baseline: SFT checkpoint-500 (Qwen2.5-3B + LoRA, 31K pairs)
 
-Run: `sft500_20260803_2311.json` — 291 prompts, greedy, batch 8, 33.7 tok/s, peak 2.5 GB VRAM.
+Run: `sft500_20260803_2311.json` (58.4% under scorer v2 — see
+`sft500_20260803_2311_rescored.json`) — 291 prompts, greedy, batch 8, 33.7 tok/s, peak 2.5 GB VRAM.
 
-| Metric | Value |
+| Metric | Value (scorer v2) |
 |---|---|
-| Overall pass | 62.2% |
+| Overall pass | 58.4% |
 | Held-out (generalization) | 79.2% |
-| Recall (trained data) | 52.4% |
+| Recall (trained data) | 46.5% |
 | classification | 82.0% |
 | kb | 85.0% |
-| rule | 72.0% (canonical YAML only 8% — model uses its flat training format) |
+| rule | 66.0% (canonical YAML only 16% — model uses its flat training format) |
 | ref | 34.0% |
-| **ttp** | **28.0% — hallucination rate 87.5%** |
+| **ttp** | **20.0% — hallucination rate 87.5%** |
 | soc_triage | 100% |
-| rule_from_scenario | 100% |
+| rule_from_scenario | 60% |
 | ttp_extract | 60% |
 | forensic_interp | 50% |
 | consistency | 50% |
