@@ -7,7 +7,8 @@ length filters. This builder chunks by SECTION, titles chunks by their actual
 header, drops navigation junk, validates technique IDs against the real
 ATT&CK ID set, and dedups across collections.
 
-Output: data/kb_v3.jsonl  (gitignored)
+Output: data/v3/kb_v3.jsonl  (gitignored; consumers such as
+SecGPTv2.5/src/build_corpus.py and build_sft_v3.py read it from v3/)
   {collection, file, title, text, technique_ids}
 
 Usage:
@@ -28,7 +29,7 @@ if __name__ == "__main__":
 
 ROOT = Path(__file__).resolve().parent.parent
 DFIR_MITRE = ROOT.parent / "SecGPTv2" / "data" / "dfir_nexus_sources" / "mitre_attack.jsonl"
-OUT = ROOT / "data" / "kb_v3.jsonl"
+OUT = ROOT / "data" / "v3" / "kb_v3.jsonl"
 
 FRONTMATTER_RE = re.compile(r"^---\s*\n.*?\n---\s*\n", re.DOTALL)
 HEADER_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*$", re.MULTILINE)
@@ -74,7 +75,9 @@ def chunk_text(title, body):
     if not body:
         return []
     if len(body) <= MAX_CHUNK:
-        return [(title, body)] if len(body) >= MIN_CHUNK else [(title, body)]
+        # Bodies under MIN_CHUNK are dropped (BUG-07: both ternary branches
+        # previously returned the chunk, keeping the tiny bodies).
+        return [(title, body)] if len(body) >= MIN_CHUNK else []
     chunks = []
     paragraphs = re.split(r"\n\s*\n", body)
     current = ""

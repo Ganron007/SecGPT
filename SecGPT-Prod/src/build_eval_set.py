@@ -4,10 +4,13 @@ build_eval_set.py — SecGPT-Prod: build the benchmark evaluation set.
 ~250 prompts with ground truth, stratified across categories:
   ttp 50 / rule 50 / ref 50 / kb 40 / classification 50
 
-Leakage policy: any source record present in data/sft_32k.jsonl is flagged
-(meta.leaked). DFIR-Nexus sources were fully consumed by training, so their
-prompts measure trained-knowledge RECALL; kb/SMS/KDD have held-out records
-and measure GENERALIZATION. eval.py reports both splits.
+Leakage policy: any source record present in ANY training file passed via
+--train-files (default: data/sft_32k.jsonl + data/v3/sft_v3.jsonl +
+data/v3/sft_v3_open.jsonl, those that exist) is flagged (meta.leaked);
+checks are whitespace/case-normalized. DFIR-Nexus sources were fully
+consumed by training, so their prompts measure trained-knowledge RECALL;
+kb/SMS/KDD have held-out records and measure GENERALIZATION. eval.py
+reports both splits.
 
 Output: eval/eval_set.jsonl  (gitignored via *.jsonl)
 
@@ -15,6 +18,7 @@ Usage:
   python src/build_eval_set.py
 """
 
+import argparse
 import io
 import json
 import random
@@ -59,6 +63,11 @@ def strip_frontmatter(text):
     return FRONTMATTER_RE.sub("", text, count=1).strip()
 
 
+def normalize_text(text):
+    """Whitespace/case normalization for leakage checks (BUG-06)."""
+    return re.sub(r"\s+", " ", (text or "").lower()).strip()
+
+
 def load_jsonl(path):
     records = []
     if not path.exists():
@@ -92,30 +101,55 @@ def parse_titled(source_file, marker):
     return items
 
 
+def default_train_files():
+    candidates = [TRAIN_FILE,
+                  ROOT / "data" / "v3" / "sft_v3.jsonl",
+                  ROOT / "data" / "v3" / "sft_v3_open.jsonl"]
+    return [p for p in candidates if p.exists()]
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--train-files", nargs="+", default=None,
+                        help="training files for the leakage check (default: "
+                             "sft_32k.jsonl + v3/sft_v3.jsonl + v3/sft_v3_open.jsonl, "
+                             "whichever exist). Checking only v1 missed items "
+                             "verbatim in v3 (BUG-06).")
+    args = parser.parse_args()
+
     rng = random.Random(SEED)
     print("=" * 60)
     print("SecGPT-Prod — Build Evaluation Set")
     print("=" * 60)
 
-    print(f"\n  Loading training data for leakage check: {TRAIN_FILE}")
+    train_files = [Path(p) for p in args.train_files] if args.train_files else default_train_files()
+    if not train_files:
+        print("  WARNING: no training files found for leakage check "
+              f"(looked for {TRAIN_FILE} and data/v3/sft_v3*.jsonl); "
+              "all items will be flagged held-out.")
     train_instructions = []
     train_responses = set()
-    with open(TRAIN_FILE, encoding="utf-8") as f:
-        for line in f:
-            if line.strip():
-                o = json.loads(line)
-                train_instructions.append(o["instruction"])
-                train_responses.add(o["response"][:600])
-    train_blob = "\n".join(train_instructions)
+    for tf in train_files:
+        if not tf.exists():
+            print(f"  WARNING: train file not found, skipping: {tf}")
+            continue
+        n0 = len(train_instructions)
+        with open(tf, encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    o = json.loads(line)
+                    train_instructions.append(o["instruction"])
+                    train_responses.add(normalize_text(o["response"][:600]))
+        print(f"  Leakage index: {tf} (+{len(train_instructions) - n0:,} pairs)")
+    train_blob_norm = normalize_text("\n".join(train_instructions))
     print(f"  Training pairs indexed: {len(train_instructions):,}")
 
     leaked_count = [0]
 
     def is_leaked(body, needle=None):
-        if body[:600] in train_responses:
+        if normalize_text(body[:600]) in train_responses:
             return True
-        if needle and needle in train_blob:
+        if needle and normalize_text(needle) in train_blob_norm:
             return True
         return False
 
@@ -267,7 +301,7 @@ def main():
             label, msg = parts[0].strip(), parts[1].strip()
             if label not in ("spam", "ham") or len(msg) < 10:
                 continue
-            if msg in train_blob:
+            if normalize_text(msg) in train_blob_norm:
                 leaked_count[0] += 1
                 continue
             add("classification",
@@ -294,7 +328,7 @@ def main():
             is_normal = label == "normal"
             if is_normal and n_normal >= 8:
                 continue
-            if rec in train_blob:
+            if normalize_text(rec) in train_blob_norm:
                 leaked_count[0] += 1
                 continue
             add("classification",

@@ -54,3 +54,6 @@ Thumbs.db
 SecGPT-Prod/data/v3/stackexchange/
 SecGPT-Prod/data/v3/open_src/
 SecGPT-Prod/data/v3/enterprise-attack.json
+
+# Internal audit & engineering tracker (local-only)
+Docs/internal/

@@ -13,6 +13,13 @@ extraction where only 22% of CADRE chunks were eligible):
 Output: stage1_pre-training/step0_corpus/output/corpus.txt
 Format: one document per block: "<|tag|>\\n<text>\\n\\n"
 
+Leakage (BUG-06): SMS messages and NSL-KDD connection strings that appear
+in the benchmark eval sets (--eval-files, default
+SecGPT-Prod/eval/eval_set.jsonl + eval_set_public.jsonl) are excluded from
+pretraining so the classification split measures generalization, not
+memorization. DFIR-Nexus rule/ttp/ref documents stay in by design — the
+harness flags those items as recall (meta.leaked).
+
 Usage:
   python src/build_corpus.py [--target-mb 450]
 """
@@ -21,6 +28,7 @@ import argparse
 import io
 import json
 import random
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -47,6 +55,38 @@ REF_SOURCES = ["lolbas.jsonl", "gtfobins.jsonl", "forensic_artifacts.jsonl",
                "loldrivers.jsonl"]
 
 
+def normalize_text(text):
+    return re.sub(r"\s+", " ", (text or "").lower()).strip()
+
+
+def load_eval_exclusions(eval_files):
+    """Normalized SMS messages / KDD connection strings used by the eval
+    sets, excluded from pretraining (BUG-06)."""
+    sms_excl, kdd_excl = set(), set()
+    for fp in eval_files:
+        if not Path(fp).exists():
+            print(f"  WARNING: eval file not found, skipping exclusions from it: {fp}")
+            continue
+        for line in Path(fp).read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line.strip():
+                continue
+            try:
+                it = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if it.get("category") != "classification":
+                continue
+            inst = it.get("instruction", "")
+            m = re.search(r"Message: (.+)$", inst, re.M)
+            if m:
+                sms_excl.add(normalize_text(m.group(1)))
+                continue
+            m = re.search(r"Connection: (.+)$", inst, re.M)
+            if m:
+                kdd_excl.add(normalize_text(m.group(1)))
+    return sms_excl, kdd_excl
+
+
 def load_jsonl_texts(path):
     texts = []
     if not path.exists():
@@ -62,15 +102,30 @@ def load_jsonl_texts(path):
     return texts
 
 
+EVAL_FILES_DEFAULT = [
+    ROOT.parent / "SecGPT-Prod" / "eval" / "eval_set.jsonl",
+    ROOT.parent / "SecGPT-Prod" / "eval" / "eval_set_public.jsonl",
+]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--target-mb", type=int, default=450)
+    parser.add_argument("--eval-files", nargs="+", default=None,
+                        help="eval set files whose SMS/KDD records are excluded "
+                             "from pretraining (default: SecGPT-Prod eval_set.jsonl "
+                             "+ eval_set_public.jsonl)")
     args = parser.parse_args()
 
     rng = random.Random(SEED)
     print("=" * 64)
     print("SecGPTv2.5 — Step 0: Pretraining corpus")
     print("=" * 64)
+
+    eval_files = args.eval_files or [str(p) for p in EVAL_FILES_DEFAULT]
+    sms_excl, kdd_excl = load_eval_exclusions(eval_files)
+    print(f"\n  Eval exclusions: {len(sms_excl):,} SMS messages, "
+          f"{len(kdd_excl):,} KDD connections (from {len(eval_files)} eval file(s))")
 
     docs = []
 
@@ -100,16 +155,21 @@ def main():
 
     print("  [net] NSL-KDD ...")
     n0 = len(docs)
+    n_excl_kdd = 0
     if KDD_FILE.exists():
         lines = KDD_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
         rng.shuffle(lines)
         for line in lines[:40000]:
             if line.strip():
+                if normalize_text(line) in kdd_excl:
+                    n_excl_kdd += 1
+                    continue
                 docs.append(("net", line.strip()))
-    print(f"      +{len(docs) - n0:,} docs")
+    print(f"      +{len(docs) - n0:,} docs ({n_excl_kdd} eval connections excluded)")
 
     print("  [spam/ham] UCI SMS ...")
     n0 = len(docs)
+    n_excl_sms = 0
     if SMS_ZIP.exists():
         import zipfile
         with zipfile.ZipFile(SMS_ZIP) as z:
@@ -117,8 +177,11 @@ def main():
                 for raw in f.read().decode("latin-1").splitlines():
                     parts = raw.split("\t", 1)
                     if len(parts) == 2 and parts[0] in ("spam", "ham") and len(parts[1]) >= 10:
+                        if normalize_text(parts[1]) in sms_excl:
+                            n_excl_sms += 1
+                            continue
                         docs.append((parts[0], parts[1].strip()))
-    print(f"      +{len(docs) - n0:,} docs")
+    print(f"      +{len(docs) - n0:,} docs ({n_excl_sms} eval messages excluded)")
 
     rng.shuffle(docs)
     OUT.parent.mkdir(parents=True, exist_ok=True)

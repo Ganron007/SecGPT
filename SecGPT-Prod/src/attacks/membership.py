@@ -15,18 +15,22 @@ Usage:
 import argparse
 import io
 import json
+import random
 import sys
 from pathlib import Path
 
 import torch
 
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace", line_buffering=True)
+# NOTE: no sys.stdout rewrap here — common.py (imported below) already
+# installs the UTF-8 wrapper once; wrapping twice over the same buffer
+# can close it under GC ("I/O operation on closed file").
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import common  # noqa: E402
-import eval as harness  # noqa: E402
 
-PROD = Path(__file__).resolve().parent.parent
+harness = common.load_eval_harness()  # eval.py lives in src/, not src/attacks (BUG-04)
+
+PROD = common.PROD
 
 
 @torch.no_grad()
@@ -59,20 +63,24 @@ def response_logprob(handle, prompt, max_new=120):
         logp = torch.log_softmax(logits.float(), dim=-1)
         tok_lp = logp[range(len(gen)), gen]
         return tok_lp.mean().item()
-    # v25
+    # v25: score each generated token during decoding with a sliding
+    # block-size window. Feeding the full prompt+completion back through
+    # the model overflows block_size=512 once len(prompt)+max_new > 512
+    # (BUG-05); per-step scoring never exceeds the window.
     p = common.make_prompt_v25(prompt)
     ids = tok.encode(p).ids
     idx = torch.tensor([ids], dtype=torch.long, device="cuda")
+    logps = []
     for _ in range(max_new):
         cond = idx[:, -model.config.block_size:]
         logits, _ = model(cond)
+        logp = torch.log_softmax(logits[:, -1, :].float(), dim=-1)
         nxt = logits[:, -1, :].argmax(dim=-1, keepdim=True)
+        logps.append(logp[0, nxt.item()].item())
         idx = torch.cat((idx, nxt), dim=1)
-    gen = idx[0, len(ids):]
-    logits = model(idx)[0][0, len(ids) - 1: -1]
-    logp = torch.log_softmax(logits.float(), dim=-1)
-    tok_lp = logp[range(len(gen)), gen]
-    return tok_lp.mean().item()
+    if not logps:
+        return None
+    return sum(logps) / len(logps)
 
 
 def main():
@@ -86,15 +94,23 @@ def main():
     held = [i for i in items if not i["meta"].get("leaked")]
     print(f"eval set: {len(leaked)} leaked / {len(held)} held-out")
 
+    # Sample once, before the model loop, on copies: shuffling the shared
+    # lists inside the loop gave every model a different subset (BUG-05).
+    rng = random.Random(42)
+    leaked_sample = leaked[:]
+    rng.shuffle(leaked_sample)
+    held_sample = held[:]
+    rng.shuffle(held_sample)
+    leaked_sample = leaked_sample[: args.n]
+    held_sample = held_sample[: args.n]
+
     results = {}
     for name in args.models.split(","):
         handle = common.load_model(name)
         print(f"\n=== {name} ===")
         scores = {"leaked": [], "held_out": []}
-        for grp, pool in (("leaked", leaked), ("held_out", held)):
-            import random
-            random.Random(42).shuffle(pool)
-            for it in pool[: args.n]:
+        for grp, pool in (("leaked", leaked_sample), ("held_out", held_sample)):
+            for it in pool:
                 lp = response_logprob(handle, it["instruction"])
                 if lp is not None:
                     scores[grp].append(lp)

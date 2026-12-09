@@ -68,6 +68,10 @@ def short(text, limit=200):
     cut = text.rfind(". ", 0, limit)
     if cut < limit * 0.4:
         cut = text.rfind(" ", 0, limit)
+    if cut == -1:
+        # No sentence/word boundary within the limit: fall back to a hard
+        # prefix instead of text[:0] + "." == "." (BUG-11).
+        return text[:limit].strip()
     return text[: cut + 1].strip().rstrip(".") + "."
 
 

@@ -47,12 +47,11 @@ class CausalSelfAttention(nn.Module):
         self.resid_dropout = nn.Dropout(config.dropout)
         self.n_head = config.n_head
         self.n_embd = config.n_embd
-        self.register_buffer(
-            "bias",
-            torch.tril(torch.ones(config.block_size, config.block_size)).view(
-                1, 1, config.block_size, config.block_size
-            ),
-        )
+        # NOTE (BUG-12): no causal-mask bias buffer is registered. The
+        # forward pass uses SDPA with is_causal=True, so the old
+        # block_size x block_size buffer was dead weight in every layer
+        # and in every checkpoint. Loaders use strict=False so existing
+        # checkpoints (which contain attn.bias keys) still work.
 
     def forward(self, x):
         B, T, C = x.size()

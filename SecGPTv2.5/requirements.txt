@@ -1,0 +1,6 @@
+# SecGPTv2.5 — from-scratch GPT (custom PyTorch, no HF transformers for training)
+# Same tested stack as SecGPTv2; eval_v25 additionally imports the
+# SecGPT-Prod harness (transformers/tokenizers/peft not required there
+# beyond tokenizers + torch).
+torch>=2.11
+tokenizers>=0.22

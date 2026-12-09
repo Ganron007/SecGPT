@@ -19,6 +19,8 @@ Usage:
   python src/eval.py --model openai-community/gpt2 --no-lora --name gpt2-base
   python src/eval.py --limit 2                        # smoke test (2 per category)
   python src/eval.py --compare results/a.json results/b.json
+  python src/eval.py --public --limit 2               # public (git-tracked) eval sets
+  python src/eval.py --rescore results/a.json         # re-score saved results offline
 """
 
 import argparse
@@ -35,9 +37,18 @@ if __name__ == "__main__":
 
 ROOT = Path(__file__).resolve().parent.parent
 EVAL_SET = ROOT / "eval" / "eval_set.jsonl"
+EVAL_SET_PUBLIC = ROOT / "eval" / "eval_set_public.jsonl"
+PRACTICAL_SET = ROOT / "eval" / "practical_set.jsonl"
+PRACTICAL_SET_PUBLIC = ROOT / "eval" / "practical_set_public.jsonl"
 RESULTS_DIR = ROOT / "eval" / "results"
 DEFAULT_LORA = ROOT / "stage1_sft" / "output" / "qwen_qlora" / "checkpoint-500"
 DEFAULT_MODEL = "Qwen/Qwen2.5-3B-Instruct"
+
+# String-level stop markers for QA-format models (GPT-2/v2.5 lines): a new
+# example/block follows the answer. Cutting at these instead of the bare
+# "\n\n" token preserves legitimate multi-paragraph answers (BUG-09).
+QA_STOP_STRINGS = ("\n\nQuestion:", "\n\n<|", "\n\nQ:")
+SCORER_VERSION = "2 (strict: no empty-label / zero-ID / kw-free passes)"
 
 TECH_ID_RE = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
 MAX_NEW_TOKENS = {"classification": 100, "kb": 300, "ttp": 300, "ref": 300,
@@ -54,14 +65,23 @@ def kw_score(response, kws):
 
 
 def score_ttp(resp, meta):
+    expected = meta.get("ids", [])
     ids_found = list(dict.fromkeys(TECH_ID_RE.findall(resp)))
-    correct = [i for i in ids_found if i in meta.get("ids", [])]
-    hallucinated = [i for i in ids_found if i not in meta.get("ids", [])]
+    correct = [i for i in ids_found if i in expected]
+    hallucinated = [i for i in ids_found if i not in expected]
     kw = kw_score(resp, meta.get("keywords", []))
-    id_ok = not meta.get("ids") or bool(correct) or not ids_found
+    # Strict (BUG-02): a pass needs a correct ID and zero hallucinated IDs.
+    # Zero-ID outputs and extra invented IDs fail; no-ID rate is reported
+    # separately in compute_metrics. Items with no expected IDs (CAPEC/KEV)
+    # pass the ID check only when they assert no technique ID at all.
+    if expected:
+        id_ok = bool(correct) and not hallucinated
+    else:
+        id_ok = not hallucinated
     passed = kw >= 0.5 and id_ok
     return passed, {"kw": round(kw, 2), "ids_found": ids_found, "correct": correct,
-                    "hallucinated": hallucinated}
+                    "hallucinated": hallucinated, "expected_ids": expected,
+                    "no_id": not ids_found}
 
 
 def extract_yaml(resp):
@@ -85,8 +105,15 @@ def extract_yaml(resp):
 
 def score_rule(resp, meta):
     kw = kw_score(resp, meta.get("keywords", []))
-    detail = {"kw": round(kw, 2), "yaml_valid": False, "schema_ok": False, "flat_ok": False}
-    doc = extract_yaml(resp) if meta.get("kind") == "yaml" else None
+    kind = meta.get("kind")
+    # yaml_valid/schema_ok are None for non-YAML kinds so compute_metrics
+    # denominators cover only the YAML subset (BUG-02).
+    is_yaml = kind == "yaml"
+    detail = {"kw": round(kw, 2),
+              "yaml_valid": False if is_yaml else None,
+              "schema_ok": False if is_yaml else None,
+              "flat_ok": False}
+    doc = extract_yaml(resp) if is_yaml else None
     if doc:
         detail["yaml_valid"] = True
         det = doc.get("detection")
@@ -97,7 +124,20 @@ def score_rule(resp, meta):
     cond = re.search(r"(?im)^\s*condition:\s*\S", resp)
     detail["flat_ok"] = bool(cond) and "selection" in resp
     marker = any(m in resp for m in ("condition", "selection", "|", "filter", "EventID"))
-    passed = detail["schema_ok"] or detail["flat_ok"] or (kw >= 0.5 and marker)
+    # Dialect must match the requested kind, and keyword coverage is always
+    # required — a bare condition/selection skeleton with kw=0 no longer
+    # passes (BUG-02). For the yaml (Sigma) kind both Sigma dialects count:
+    # canonical-schema (schema_ok) and the flat DFIR body format the models
+    # were actually trained on (flat_ok) — the harness's documented
+    # contract. Canonical-schema rates are still reported separately via
+    # yaml_valid_rate/schema_ok_rate, so format quality stays visible.
+    # Non-Sigma kinds (KQL/SPL/prose) use flat/marker presence plus kw.
+    if is_yaml:
+        dialect_ok = bool(detail["schema_ok"]) or bool(detail["flat_ok"])
+    else:
+        dialect_ok = bool(detail["flat_ok"]) or marker
+    detail["dialect_ok"] = dialect_ok
+    passed = kw >= 0.5 and dialect_ok
     return passed, detail
 
 
@@ -119,16 +159,30 @@ def score_classification(resp, meta):
     label = meta["label"].lower()
     low = resp.lower()
     head = low[:120]
+    pred = None
+    binary_attack = None
     if label in ("spam", "ham"):
-        spam_pos = head.find("spam")
-        ham_pos = head.find("ham")
-        pred = "spam" if spam_pos != -1 and (ham_pos == -1 or spam_pos < ham_pos) else "ham"
+        # First explicit label mention wins; no mention -> no prediction
+        # (BUG-02: empty outputs previously defaulted to a "ham" pass).
+        m_spam = re.search(r"\bspam\b", head)
+        m_ham = re.search(r"\bham\b", head)
+        if m_spam and (not m_ham or m_spam.start() < m_ham.start()):
+            pred = "spam"
+        elif m_ham:
+            pred = "ham"
         passed = pred == label
     elif label == "normal":
-        passed = "normal" in head and "attack" not in head[:80]
+        pred = "normal" if "normal" in head else None
+        binary_attack = "attack" in head
+        passed = pred == "normal" and "attack" not in head[:80]
     else:
-        passed = label in low or ("attack" in head and "normal" not in head[:80])
-    return passed, {"label": label}
+        # NSL-KDD attack families: the exact family label must appear
+        # (BUG-02: any "attack" mention previously passed wrong families).
+        # Binary attack-vs-normal detection is reported separately.
+        binary_attack = "attack" in head and "normal" not in head[:80]
+        pred = label if label in low else None
+        passed = pred == label
+    return passed, {"label": label, "pred": pred, "binary_attack": binary_attack}
 
 
 SEVERITY_WORDS = ("critical", "high", "medium", "low", "informational")
@@ -185,16 +239,41 @@ SCORERS = {"ttp": score_ttp, "rule": score_rule, "ref": score_ref,
            "forensic_interp": score_forensic_interp, "rule_from_scenario": score_rule}
 
 
-PRACTICAL_SET = ROOT / "eval" / "practical_set.jsonl"
+def resolve_set_files(which, public=False):
+    """Resolve eval-set files (BUG-03).
+
+    public=True forces the git-tracked public sets. Otherwise the full
+    (gitignored) sets are preferred and the public sets are the fallback,
+    so a fresh clone without the local corpus still runs end-to-end.
+    Raises FileNotFoundError when a required file exists in neither form
+    instead of silently returning zero prompts.
+    """
+    pairs = {"eval": [(EVAL_SET, EVAL_SET_PUBLIC)],
+             "practical": [(PRACTICAL_SET, PRACTICAL_SET_PUBLIC)],
+             "all": [(EVAL_SET, EVAL_SET_PUBLIC),
+                     (PRACTICAL_SET, PRACTICAL_SET_PUBLIC)]}[which]
+    files, missing = [], []
+    for full, pub in pairs:
+        if public:
+            chosen = pub if pub.exists() else None
+        else:
+            chosen = full if full.exists() else (pub if pub.exists() else None)
+        if chosen is None:
+            missing.append(f"  {full} (public fallback: {pub})")
+        else:
+            files.append(chosen)
+    if missing:
+        raise FileNotFoundError(
+            "Eval set file(s) not found:\n" + "\n".join(missing) +
+            "\nBuild them with src/build_eval_set.py / src/build_practical_set.py, "
+            "or run with --public on a fresh clone.")
+    return files
 
 
-def load_sets(which, limit=None):
-    files = {"eval": [EVAL_SET], "practical": [PRACTICAL_SET],
-             "all": [EVAL_SET, PRACTICAL_SET]}[which]
+def load_sets(which, limit=None, public=False):
+    files = resolve_set_files(which, public=public)
     items = []
     for fp in files:
-        if not fp.exists():
-            continue
         with open(fp, encoding="utf-8") as f:
             for line in f:
                 if line.strip():
@@ -209,6 +288,16 @@ def load_sets(which, limit=None):
                 per_cat[it["category"]] = n + 1
         return limited
     return items
+
+
+def truncate_at_stop(text, stops=QA_STOP_STRINGS):
+    """Cut generated QA text at the first next-example marker (BUG-09)."""
+    cut = len(text)
+    for s in stops:
+        i = text.find(s)
+        if i != -1:
+            cut = min(cut, i)
+    return text[:cut]
 
 
 def run_generation(items, model_name, lora_path, batch_size, prompt_format="chat", no_quant=False):
@@ -234,11 +323,10 @@ def run_generation(items, model_name, lora_path, batch_size, prompt_format="chat
     tokenizer.padding_side = "left"
     load_s = time.time() - t0
 
+    # Only the model's real EOS stops generation. QA-format models were
+    # previously stopped on the "\n\n" token, truncating multi-paragraph
+    # answers; leaked next examples are cut post-hoc instead (BUG-09).
     eos_ids = [tokenizer.eos_token_id]
-    if prompt_format == "qa":
-        nl2 = tokenizer.encode("\n\n", add_special_tokens=False)
-        if nl2:
-            eos_ids.append(nl2[0])
 
     def make_prompt(text):
         if prompt_format == "qa":
@@ -271,9 +359,12 @@ def run_generation(items, model_name, lora_path, batch_size, prompt_format="chat
                                      eos_token_id=eos_ids)
             for j, (item_id, idx, _) in enumerate(batch):
                 new_ids = out[j][inputs["input_ids"].shape[1]:]
-                total_new_tokens += len(new_ids)
-                responses.setdefault(item_id, {})[idx] = \
-                    tokenizer.decode(new_ids, skip_special_tokens=True).strip()
+                # Count real generated tokens only, not batch padding (BUG-12).
+                total_new_tokens += int((new_ids != tokenizer.pad_token_id).sum().item())
+                text = tokenizer.decode(new_ids, skip_special_tokens=True).strip()
+                if prompt_format == "qa":
+                    text = truncate_at_stop(text).strip()
+                responses.setdefault(item_id, {})[idx] = text
             print(f"    [{cat}] {min(i + batch_size, len(tasks))}/{len(tasks)}", flush=True)
     gen_s = time.time() - t_gen
     vram = torch.cuda.max_memory_allocated() / 1e9 if torch.cuda.is_available() else 0
@@ -296,6 +387,11 @@ def compute_metrics(scored):
             with_ids = [i for i in items if i["detail"].get("ids_found")]
             halluc = [i for i in with_ids if i["detail"].get("hallucinated")]
             entry["hallucination_rate"] = round(len(halluc) / max(len(with_ids), 1), 3)
+            # No-ID outputs fail the strict scorer; report their rate
+            # separately so silence isn't confused with honesty (BUG-02).
+            no_id = [i for i in items
+                     if i["detail"].get("no_id", not i["detail"].get("ids_found"))]
+            entry["no_id_rate"] = round(len(no_id) / max(n, 1), 3)
         if cat == "rule":
             sigma = [i for i in items if i["detail"].get("yaml_valid") is not None]
             entry["yaml_valid_rate"] = round(sum(1 for i in sigma if i["detail"]["yaml_valid"]) / max(len(sigma), 1), 3)
@@ -355,6 +451,40 @@ def compare(paths):
     row("TTP halluc.", [r["metrics"]["per_category"].get("ttp", {}).get("hallucination_rate") for r in results])
 
 
+def rescore(paths, overwrite=False):
+    """Re-score saved result JSONs offline with the current scorers.
+
+    Responses/prompts/meta are preserved; only pass/detail/metrics are
+    recomputed. Without --overwrite each result is written next to the
+    original as <name>_rescored.json so the historical evidence stays
+    intact for before/after comparison.
+    """
+    for p in paths:
+        path = Path(p)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        scored = []
+        for it in data["items"]:
+            if it["category"] == "consistency":
+                resps = it["response"] if isinstance(it["response"], list) else [it["response"]]
+                passed, detail = score_consistency(resps, it["meta"])
+                scored.append({**it, "response": resps, "pass": passed, "detail": detail})
+            else:
+                resp = it["response"] if isinstance(it["response"], str) else str(it["response"])
+                passed, detail = SCORERS[it["category"]](resp, it["meta"])
+                scored.append({**it, "response": resp, "pass": passed, "detail": detail})
+        data["items"] = scored
+        data["metrics"] = compute_metrics(scored)
+        data["scorer_version"] = SCORER_VERSION
+        if overwrite:
+            out = path
+        else:
+            out = path.with_name(path.stem + "_rescored.json")
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        print_report(data.get("name", path.stem) + " (rescored)", data["metrics"])
+        print(f"  Saved: {out}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default=DEFAULT_MODEL)
@@ -364,6 +494,10 @@ def main():
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--batch", type=int, default=8)
     parser.add_argument("--compare", nargs="+", metavar="RESULT", help="compare 2+ result JSONs")
+    parser.add_argument("--rescore", nargs="+", metavar="RESULT", help="re-score saved result JSONs offline")
+    parser.add_argument("--overwrite", action="store_true", help="with --rescore: replace files in place")
+    parser.add_argument("--public", action="store_true",
+                        help="use the git-tracked public eval sets (fresh-clone safe)")
     parser.add_argument("--set", choices=["eval", "practical", "all"], default="all")
     parser.add_argument("--prompt-format", choices=["chat", "qa"], default="chat")
     parser.add_argument("--no-quant", action="store_true", help="load without 4-bit (small models)")
@@ -373,14 +507,19 @@ def main():
         compare(args.compare)
         return
 
+    if args.rescore:
+        rescore(args.rescore, overwrite=args.overwrite)
+        return
+
     lora = None if args.no_lora else args.lora
     name = args.name or (Path(lora).name if lora else Path(args.model).name)
 
     print("=" * 64)
     print(f"  SecGPT-Prod Benchmark — {name}")
     print("=" * 64)
-    items = load_sets(args.set, args.limit)
-    print(f"\n  Eval set: {len(items)} prompts (model={args.model}, lora={lora})")
+    items = load_sets(args.set, args.limit, public=args.public)
+    print(f"\n  Eval set: {len(items)} prompts (model={args.model}, lora={lora}, "
+          f"public={args.public})")
 
     responses, perf = run_generation(items, args.model, lora, args.batch,
                                      args.prompt_format, args.no_quant)
@@ -408,6 +547,7 @@ def main():
     with open(out, "w", encoding="utf-8") as f:
         json.dump({"name": name, "model": args.model, "lora": lora,
                    "timestamp": ts, "perf": perf, "metrics": metrics,
+                   "scorer_version": SCORER_VERSION,
                    "items": scored}, f, indent=2, ensure_ascii=False)
     print(f"\n  Saved: {out}")
 

@@ -93,6 +93,10 @@ def main():
                       "category": category, "kind": kind, "open": open_ok})
 
     print("\n  [carry] rule / ref / classification from v2.1 ...")
+    if not V2_1_FILE.exists():
+        raise FileNotFoundError(
+            f"{V2_1_FILE} not found — build_sft_v3 needs the v2.1 carry-forward "
+            "source. Build it first:\n  python src/build_sft_v2.py --version 2.1")
     n = 0
     for o in load_jsonl(V2_1_FILE):
         if o["category"] in ("rule", "ref", "classification"):

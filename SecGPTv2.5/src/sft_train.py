@@ -52,8 +52,9 @@ def main():
     config = GPTConfig()
     model = GPT(config).to(device)
     ckpt = torch.load(STAGE1_OUT / "checkpoint_final.pt", map_location=device,
-                      weights_only=False)
-    model.load_state_dict(ckpt["model"])
+                      weights_only=True)
+    # strict=False: pre-BUG-12 checkpoints carry the removed attn.bias buffers.
+    model.load_state_dict(ckpt["model"], strict=False)
     print(f"\n  Loaded pretrain checkpoint (step {ckpt['step']})")
 
     tokenizer = Tokenizer.from_file(str(STAGE1_TOK / "tokenizer.json"))

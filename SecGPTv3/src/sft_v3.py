@@ -74,7 +74,7 @@ def main():
         ckpts = sorted(ckpt_dir.glob("step-*")) if ckpt_dir.exists() else []
         if ckpts:
             latest = ckpts[-1]
-            state = torch.load(latest / "ckpt.pt", map_location=DEVICE)
+            state = torch.load(latest / "ckpt.pt", map_location=DEVICE, weights_only=True)
             model.load_state_dict(state["model"])
             optimizer.load_state_dict(state["optimizer"])
             start_step = state["step"]

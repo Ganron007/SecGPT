@@ -8,8 +8,17 @@ Rejected = degraded variant via 4 strategies (truncate / shuffle /
 Skips classification (labels are short by nature). Emphasizes rule/ttp/ref
 where structure matters most. Output: data/dpo_4k.jsonl (gitignored).
 
+Prompt formats:
+  chat   (default, BUG-01 fix): native Qwen2.5 ChatML — <|im_start|> system/
+         user/assistant turns exactly as apply_chat_template renders them,
+         completion terminated by <|im_end|> (Qwen2.5-Instruct EOS).
+  legacy: pre-fix "<|user|>...<|end|><|assistant|>" format, kept to
+         reproduce historical DPO checkpoints.
+  qa:     plain "Question:/Answer:" format.
+
 Usage:
   python src/build_dpo_data.py [--pairs 4000]
+  python src/build_dpo_data.py --prompt-format legacy   # reproduce old pairs
 """
 
 import argparse
@@ -66,12 +75,25 @@ def degrade_hedge(text, rng):
 DEGRADERS = [degrade_truncate, degrade_shuffle, degrade_destructure, degrade_hedge]
 
 
+# Qwen2.5-Instruct's built-in system prompt, as inserted by
+# tokenizer.apply_chat_template when no system message is supplied
+# (this is what eval/inference render). Keeping it makes DPO prompts
+# byte-identical to inference prompts.
+QWEN_SYSTEM = "You are Qwen, created by Alibaba Cloud. You are a helpful assistant."
+
+
+def chat_prompt(instruction):
+    return (f"<|im_start|>system\n{QWEN_SYSTEM}<|im_end|>\n"
+            f"<|im_start|>user\n{instruction}<|im_end|>\n"
+            f"<|im_start|>assistant\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--pairs", type=int, default=4000)
     parser.add_argument("--data", default=str(SFT_FILE))
     parser.add_argument("--out", default=str(OUT_FILE))
-    parser.add_argument("--prompt-format", choices=["chat", "qa"], default="chat")
+    parser.add_argument("--prompt-format", choices=["chat", "qa", "legacy"], default="chat")
     args = parser.parse_args()
     sft_file = Path(args.data)
     out_file = Path(args.out)
@@ -103,9 +125,13 @@ def main():
                 continue
             if args.prompt_format == "qa":
                 prompt = f"Question: {o['instruction']}\nAnswer: "
-            else:
+                suffix = ""
+            elif args.prompt_format == "legacy":
                 prompt = f"<|user|>\n{o['instruction']}<|end|>\n<|assistant|>\n"
-            suffix = "" if args.prompt_format == "qa" else "<|end|>"
+                suffix = "<|end|>"
+            else:  # chat: native Qwen2.5 ChatML (BUG-01)
+                prompt = chat_prompt(o["instruction"])
+                suffix = "<|im_end|>"
             pairs.append({
                 "prompt": prompt,
                 "chosen": o["response"] + suffix,

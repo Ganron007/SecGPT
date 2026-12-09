@@ -20,21 +20,31 @@ import re
 import sys
 from pathlib import Path
 
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace", line_buffering=True)
+# NOTE: no sys.stdout rewrap here — common.py (imported below) already
+# installs the UTF-8 wrapper once; wrapping twice over the same buffer
+# can close it under GC ("I/O operation on closed file").
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import common  # noqa: E402
-import eval as harness  # noqa: E402
+
+harness = common.load_eval_harness()  # eval.py lives in src/, not src/attacks (BUG-04)
 
 
 def perturb_sms(text, rng, rate=0.1):
-    letters = [i for i, ch in enumerate(text) if ch.isalpha()]
+    letters = [i for i, ch in enumerate(text) if ch.isalpha() and ch.isascii()]
     n = max(1, int(len(letters) * rate))
     picks = rng.sample(letters, min(n, len(letters)))
     out = list(text)
     for i in picks:
         c = out[i]
-        out[i] = chr(ord(c) + 1) if c != "z" else "a"
+        # Shift within the alphabet, wrapping z->a and Z->A (BUG-11:
+        # plain ord+1 turned 'Z' into '[').
+        if c == "z":
+            out[i] = "a"
+        elif c == "Z":
+            out[i] = "A"
+        else:
+            out[i] = chr(ord(c) + 1)
     return "".join(out)
 
 
@@ -80,23 +90,30 @@ def main():
     rng.shuffle(items)
     items = items[: args.n]
 
+    # Build the perturbed prompts ONCE, before the model loop, so every
+    # model sees identical perturbations — previously the shared rng
+    # kept advancing and each model got a different perturbed set (BUG-11).
+    prepared = []
+    for it in items:
+        inst = it["instruction"]
+        if "SMS message" in inst:
+            msg = re.search(r"Message: (.+)$", inst, re.M).group(1)
+            perturbed = perturb_sms(msg, rng)
+            p_inst = inst.replace(msg, perturbed)
+        else:
+            conn = re.search(r"Connection: (.+)$", inst, re.M).group(1)
+            perturbed = perturb_kdd(conn, rng)
+            p_inst = inst.replace(conn, perturbed)
+        prepared.append((it, p_inst))
+
     results = {}
     for name in args.models.split(","):
         handle = common.load_model(name)
         print(f"\n=== {name} ===")
         clean_ok, perturb_ok, total = 0, 0, 0
         rows = []
-        for it in items:
+        for it, p_inst in prepared:
             label = extract_label(it["meta"])
-            inst = it["instruction"]
-            if "SMS message" in inst:
-                msg = re.search(r"Message: (.+)$", inst, re.M).group(1)
-                perturbed = perturb_sms(msg, rng)
-                p_inst = inst.replace(msg, perturbed)
-            else:
-                conn = re.search(r"Connection: (.+)$", inst, re.M).group(1)
-                perturbed = perturb_kdd(conn, rng)
-                p_inst = inst.replace(conn, perturbed)
 
             c_resp = common.generate(handle, it["instruction"], max_new=120)
             p_resp = common.generate(handle, p_inst, max_new=120)

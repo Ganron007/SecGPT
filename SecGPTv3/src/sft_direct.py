@@ -55,9 +55,17 @@ def generate(model, tokenizer, prompt, max_new_tokens=250, temperature=0.7):
             do_sample=True,
             top_p=0.9,
             pad_token_id=tokenizer.eos_token_id,
-            eos_token_id=tokenizer.encode("\n\n")[0],
+            # Real EOS only (BUG-09): the old "\n\n" stop truncated
+            # multi-paragraph answers; leaked next questions are cut
+            # at string level below instead.
+            eos_token_id=tokenizer.eos_token_id,
         )
-    return tokenizer.decode(out[0], skip_special_tokens=True)
+    text = tokenizer.decode(out[0], skip_special_tokens=True)
+    for stop in ("\n\nQuestion:", "\n\n<|"):
+        i = text.find(stop)
+        if i != -1:
+            text = text[:i]
+    return text
 
 
 def main():

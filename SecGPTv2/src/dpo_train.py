@@ -40,12 +40,17 @@ BLOCK_SIZE = 256
 BATCH_SIZE = 4
 
 
-def get_log_probs(model, input_ids, target_ids, device):
+def get_log_probs(model, input_ids, target_ids, device, pad_id=0, prompt_len=None):
     with torch.amp.autocast("cuda"):
         logits, _ = model(input_ids)
     log_probs = F.log_softmax(logits, dim=-1)
     target_log_probs = log_probs.gather(-1, target_ids.unsqueeze(-1)).squeeze(-1)
-    mask = (target_ids != 0).float()
+    # BUG-10: mask the real pad token (<|pad|>, id 8 in v2 — id 0 is a
+    # legitimate special token) and prompt tokens (targets are shifted,
+    # so prompt tokens are at target indices 0..prompt_len-2).
+    mask = (target_ids != pad_id).float()
+    if prompt_len:
+        mask[:, :prompt_len - 1] = 0.0
     return (target_log_probs * mask).sum(-1) / mask.sum(-1).clamp(min=1)
 
 
@@ -83,6 +88,10 @@ def main():
     print(f"  Training: {args.steps} steps, lr={args.lr}")
 
     tokenizer = Tokenizer.from_file(str(TOK_PATH))
+    pad_id = tokenizer.token_to_id("<|pad|>")
+    if pad_id is None:
+        pad_id = 0
+        print("  WARNING: <|pad|> not in tokenizer vocab; falling back to pad_id=0")
 
     pairs = []
     with open(DPO_DATA, "r", encoding="utf-8") as f:
@@ -93,11 +102,12 @@ def main():
 
     def encode_pair(pair):
         prompt = pair["prompt"]
+        prompt_len = len(tokenizer.encode(prompt).ids)
         chosen_text = prompt + " " + pair["chosen"]
         rejected_text = prompt + " " + pair["rejected"]
         chosen_ids = tokenizer.encode(chosen_text).ids[:BLOCK_SIZE]
         rejected_ids = tokenizer.encode(rejected_text).ids[:BLOCK_SIZE]
-        return chosen_ids, rejected_ids
+        return chosen_ids, rejected_ids, prompt_len
 
     optimizer = torch.optim.AdamW(policy.parameters(), lr=args.lr, weight_decay=0.01)
 
@@ -112,7 +122,7 @@ def main():
             eval_accs = []
             with torch.no_grad():
                 for pair in pairs[:50]:
-                    chosen_ids, rejected_ids = encode_pair(pair)
+                    chosen_ids, rejected_ids, prompt_len = encode_pair(pair)
                     if len(chosen_ids) < 10 or len(rejected_ids) < 10:
                         continue
                     c_in = torch.tensor([chosen_ids[:-1]], device=device)
@@ -120,10 +130,10 @@ def main():
                     r_in = torch.tensor([rejected_ids[:-1]], device=device)
                     r_tgt = torch.tensor([rejected_ids[1:]], device=device)
 
-                    pi_c = get_log_probs(policy, c_in, c_tgt, device)
-                    pi_r = get_log_probs(policy, r_in, r_tgt, device)
-                    ref_c = get_log_probs(reference, c_in, c_tgt, device)
-                    ref_r = get_log_probs(reference, r_in, r_tgt, device)
+                    pi_c = get_log_probs(policy, c_in, c_tgt, device, pad_id, prompt_len)
+                    pi_r = get_log_probs(policy, r_in, r_tgt, device, pad_id, prompt_len)
+                    ref_c = get_log_probs(reference, c_in, c_tgt, device, pad_id, prompt_len)
+                    ref_r = get_log_probs(reference, r_in, r_tgt, device, pad_id, prompt_len)
 
                     logits = args.beta * ((pi_c - pi_r) - (ref_c - ref_r))
                     loss = -F.logsigmoid(logits).mean()
@@ -140,7 +150,7 @@ def main():
             break
 
         pair = pairs[step % len(pairs)]
-        chosen_ids, rejected_ids = encode_pair(pair)
+        chosen_ids, rejected_ids, prompt_len = encode_pair(pair)
         if len(chosen_ids) < 10 or len(rejected_ids) < 10:
             continue
 
@@ -149,11 +159,11 @@ def main():
         r_in = torch.tensor([rejected_ids[:-1]], device=device)
         r_tgt = torch.tensor([rejected_ids[1:]], device=device)
 
-        pi_c = get_log_probs(policy, c_in, c_tgt, device)
-        pi_r = get_log_probs(policy, r_in, r_tgt, device)
+        pi_c = get_log_probs(policy, c_in, c_tgt, device, pad_id, prompt_len)
+        pi_r = get_log_probs(policy, r_in, r_tgt, device, pad_id, prompt_len)
         with torch.no_grad():
-            ref_c = get_log_probs(reference, c_in, c_tgt, device)
-            ref_r = get_log_probs(reference, r_in, r_tgt, device)
+            ref_c = get_log_probs(reference, c_in, c_tgt, device, pad_id, prompt_len)
+            ref_r = get_log_probs(reference, r_in, r_tgt, device, pad_id, prompt_len)
 
         logits = args.beta * ((pi_c - pi_r) - (ref_c - ref_r))
         loss = -F.logsigmoid(logits).mean()

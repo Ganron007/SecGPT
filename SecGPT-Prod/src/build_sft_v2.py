@@ -10,10 +10,16 @@ Fixes the flaws proven by the benchmark control experiment:
   4. kb over-dominance            -> rebalanced quotas, more ttp/ref
   5. Fixed 5 templates            -> 10+ diverse phrasings per category
 
-Output: data/sft_v2.jsonl (gitignored)
+Output: data/sft_v2_1.jsonl (gitignored) by default — this builder's
+per-source templates + disjoint MITRE slices + capped verification are
+the v2.1 mechanics fixes; build_sft_v3.py carries rule/ref/classification
+forward from that file. Use --version 2 to emit the original sft_v2.jsonl
+name, or --out to override the path entirely (BUG-07).
 
 Usage:
-  python src/build_sft_v2.py
+  python src/build_sft_v2.py                # -> data/sft_v2_1.jsonl
+  python src/build_sft_v2.py --version 2    # -> data/sft_v2.jsonl
+  python src/build_sft_v2.py --out data/custom.jsonl
 """
 
 import argparse
@@ -144,15 +150,27 @@ def short_desc(body, limit=250):
     cut = text.find(". ", 100)
     if cut == -1 or cut > limit:
         cut = text.rfind(" ", 0, limit)
+    if cut == -1:
+        # No sentence/word boundary within the limit: fall back to a hard
+        # prefix instead of text[:0] + "." == "." (BUG-11).
+        return text[:limit].strip()
     return text[: cut + 1].strip().rstrip(".") + "."
+
+
+VERSION_OUT = {"2": "sft_v2.jsonl", "2.1": "sft_v2_1.jsonl"}
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=str(ROOT / "data" / "sft_v2.jsonl"))
+    ap.add_argument("--version", choices=["2", "2.1"], default="2.1",
+                    help="dataset version; sets the default --out filename "
+                         "(2 -> sft_v2.jsonl, 2.1 -> sft_v2_1.jsonl). An explicit "
+                         "--out always wins. (BUG-07: build_sft_v3.py reads "
+                         "sft_v2_1.jsonl, which no script used to emit.)")
+    ap.add_argument("--out", default=None)
     ap.add_argument("--seed", type=int, default=SEED)
     args = ap.parse_args()
-    out_path = Path(args.out)
+    out_path = Path(args.out) if args.out else ROOT / "data" / VERSION_OUT[args.version]
 
     rng = random.Random(args.seed)
     print("=" * 60)

@@ -3,9 +3,17 @@ qlora_sft.py — SecGPT-Prod: QLoRA SFT on Qwen2.5-3B-Instruct with 31K security
 
 4-bit quantized base + LoRA adapters. Fits in ~5 GB VRAM.
 
+Prompt format (BUG-01): training now renders Qwen2.5's native ChatML via
+tokenizer.apply_chat_template — the exact format eval/inference use — as a
+prompt/completion dataset with completion-only loss. The pre-fix training
+format ("<|user|>...<|end|><|assistant|>...", non-special strings for
+Qwen2.5) remains available via --prompt-format legacy to reproduce the
+historical v1/v/guides checkpoints.
+
 Usage:
   python src/qlora_sft.py
   python src/qlora_sft.py --steps 2000 --lr 2e-4
+  python src/qlora_sft.py --prompt-format legacy   # reproduce old checkpoints
 """
 
 import argparse
@@ -38,8 +46,29 @@ MAX_SEQ_LEN = 512
 
 
 def format_example(example):
+    """Legacy (pre-BUG-01) Phi-3-style text format. Kept only so the
+    historical checkpoints can be reproduced with --prompt-format legacy."""
     text = f"<|user|>\n{example['instruction']}<|end|>\n<|assistant|>\n{example['response']}<|end|>"
     return {"text": text}
+
+
+def make_chat_formatter(tokenizer):
+    """Prompt/completion formatter using Qwen2.5's native ChatML template.
+
+    The prompt is exactly what eval/inference render (apply_chat_template
+    with add_generation_prompt=True, including Qwen's default system
+    prompt); the completion is the response terminated by the model's
+    real EOS token (<|im_end|> for Qwen2.5-Instruct).
+    """
+    eos = tokenizer.eos_token or "<|im_end|>"
+
+    def format_chat(example):
+        prompt = tokenizer.apply_chat_template(
+            [{"role": "user", "content": example["instruction"]}],
+            tokenize=False, add_generation_prompt=True)
+        return {"prompt": prompt, "completion": example["response"] + eos}
+
+    return format_chat
 
 
 def main():
@@ -52,6 +81,9 @@ def main():
     parser.add_argument("--grad-accum", type=int, default=4)
     parser.add_argument("--lora-r", type=int, default=16)
     parser.add_argument("--lora-alpha", type=int, default=32)
+    parser.add_argument("--prompt-format", choices=["chat", "legacy"], default="chat",
+                        help="chat (default): native Qwen2.5 ChatML, completion-only loss; "
+                             "legacy: pre-fix <|user|>/<|assistant|> text format")
     parser.add_argument("--resume", action="store_true", help="resume from latest checkpoint in output dir")
     args = parser.parse_args()
     data_path = Path(args.data)
@@ -61,6 +93,11 @@ def main():
     print("SecGPT-Prod — Qwen2.5-3B QLoRA SFT")
     print("=" * 60)
 
+    # Load the tokenizer up front: the chat formatter needs its template.
+    tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
+    tokenizer.pad_token = tokenizer.eos_token
+    tokenizer.padding_side = "right"
+
     print(f"\n  Loading dataset: {data_path}")
     pairs = []
     with open(data_path, "r", encoding="utf-8") as f:
@@ -68,8 +105,15 @@ def main():
             if line.strip():
                 pairs.append(json.loads(line))
     dataset = Dataset.from_list(pairs)
-    dataset = dataset.map(format_example)
-    print(f"  Dataset: {len(dataset):,} examples")
+    if args.prompt_format == "chat":
+        dataset = dataset.map(make_chat_formatter(tokenizer))
+        dataset = dataset.remove_columns(
+            [c for c in dataset.column_names if c not in ("prompt", "completion")])
+    else:
+        dataset = dataset.map(format_example)
+        dataset = dataset.remove_columns(
+            [c for c in dataset.column_names if c != "text"])
+    print(f"  Dataset: {len(dataset):,} examples (prompt-format={args.prompt_format})")
 
     print(f"\n  Loading {MODEL_NAME} (4-bit quantized)...")
     bnb_config = BitsAndBytesConfig(
@@ -84,9 +128,6 @@ def main():
         device_map="auto",
         torch_dtype=torch.bfloat16,
     )
-    tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
-    tokenizer.pad_token = tokenizer.eos_token
-    tokenizer.padding_side = "right"
 
     params = sum(p.numel() for p in model.parameters())
     trainable_before = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -108,6 +149,12 @@ def main():
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    sft_kwargs = {}
+    if args.prompt_format == "chat":
+        # Prompt/completion dataset: mask prompt tokens, train on completion.
+        sft_kwargs = {"completion_only_loss": True}
+    else:
+        sft_kwargs = {"dataset_text_field": "text", "completion_only_loss": False}
     training_args = SFTConfig(
         output_dir=str(output_dir),
         max_steps=args.steps,
@@ -122,10 +169,10 @@ def main():
         bf16=True,
         optim="paged_adamw_8bit",
         max_length=MAX_SEQ_LEN,
-        dataset_text_field="text",
         report_to="none",
         gradient_checkpointing=True,
         gradient_checkpointing_kwargs={"use_reentrant": False},
+        **sft_kwargs,
     )
 
     trainer = SFTTrainer(
@@ -174,6 +221,7 @@ def main():
         "lr": args.lr,
         "batch_effective": args.batch_size * args.grad_accum,
         "dataset_size": len(dataset),
+        "prompt_format": args.prompt_format,
         "total_time_s": round(total, 1),
         "max_seq_len": MAX_SEQ_LEN,
     }

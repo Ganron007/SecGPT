@@ -114,8 +114,9 @@ def main():
         ckpts = sorted(STEP5_OUT.glob("checkpoint_step*.pt"),
                        key=lambda p: int(p.stem.replace("checkpoint_step", "")))
         if ckpts:
-            state = torch.load(ckpts[-1], map_location=device)
-            model.load_state_dict(state["model"])
+            state = torch.load(ckpts[-1], map_location=device, weights_only=True)
+            # strict=False: pre-BUG-12 checkpoints carry the removed attn.bias buffers.
+            model.load_state_dict(state["model"], strict=False)
             optimizer.load_state_dict(state["optimizer"])
             start_step = state["step"]
             print(f"  Resumed: {ckpts[-1].name} (step {start_step})")

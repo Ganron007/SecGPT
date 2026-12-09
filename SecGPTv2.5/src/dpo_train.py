@@ -36,12 +36,20 @@ BLOCK_SIZE = 512
 BATCH_SIZE = 4
 
 
-def get_log_probs(model, input_ids, target_ids):
+def get_log_probs(model, input_ids, target_ids, pad_id=0, prompt_len=None):
     with torch.amp.autocast("cuda"):
         logits, _ = model(input_ids)
     log_probs = F.log_softmax(logits, dim=-1)
     tlp = log_probs.gather(-1, target_ids.unsqueeze(-1)).squeeze(-1)
-    mask = (target_ids != 0).float()
+    # BUG-10: mask the real pad token (<|pad|>, id 7 in v2.5 — id 0 is
+    # <|kb|>, a legitimate token) and, when prompt_len is given, mask
+    # prompt tokens so DPO scores only the completion. Targets are
+    # shifted by one, so prompt tokens sit at target indices
+    # 0..prompt_len-2; the first completion token (index prompt_len-1)
+    # stays included.
+    mask = (target_ids != pad_id).float()
+    if prompt_len:
+        mask[:, :prompt_len - 1] = 0.0
     return (tlp * mask).sum(-1) / mask.sum(-1).clamp(min=1)
 
 
@@ -63,11 +71,12 @@ def main():
 
     config = GPTConfig()
     policy = GPT(config).to(device)
-    ckpt = torch.load(SFT_CKPT, map_location=device, weights_only=False)
-    policy.load_state_dict(ckpt["model"])
+    ckpt = torch.load(SFT_CKPT, map_location=device, weights_only=True)
+    # strict=False: pre-BUG-12 checkpoints carry the removed attn.bias buffers.
+    policy.load_state_dict(ckpt["model"], strict=False)
     policy.train()
     reference = GPT(config).to(device)
-    reference.load_state_dict(ckpt["model"])
+    reference.load_state_dict(ckpt["model"], strict=False)
     reference.eval()
     for p in reference.parameters():
         p.requires_grad = False
@@ -75,17 +84,22 @@ def main():
           f"reference frozen | beta={args.beta} | batch={BATCH_SIZE}")
 
     tokenizer = Tokenizer.from_file(str(TOK_PATH))
+    pad_id = tokenizer.token_to_id("<|pad|>")
+    if pad_id is None:
+        pad_id = 0
+        print("  WARNING: <|pad|> not in tokenizer vocab; falling back to pad_id=0")
     pairs = []
     with open(DPO_DATA, encoding="utf-8") as f:
         for line in f:
             if line.strip():
                 pairs.append(json.loads(line))
-    print(f"  pairs: {len(pairs):,}")
+    print(f"  pairs: {len(pairs):,} (pad_id={pad_id})")
 
     def encode_pair(pair):
+        prompt_len = len(tokenizer.encode(pair["prompt"]).ids)
         c = tokenizer.encode(pair["prompt"] + " " + pair["chosen"]).ids[:BLOCK_SIZE]
         r = tokenizer.encode(pair["prompt"] + " " + pair["rejected"]).ids[:BLOCK_SIZE]
-        return c, r
+        return c, r, prompt_len
 
     optimizer = torch.optim.AdamW(policy.parameters(), lr=args.lr, weight_decay=0.01)
     t0 = time.time()
@@ -96,17 +110,17 @@ def main():
             losses, accs = [], []
             with torch.no_grad():
                 for pair in pairs[:40]:
-                    c, r = encode_pair(pair)
+                    c, r, prompt_len = encode_pair(pair)
                     if len(c) < 10 or len(r) < 10:
                         continue
                     c_in = torch.tensor([c[:-1]], device=device)
                     c_tgt = torch.tensor([c[1:]], device=device)
                     r_in = torch.tensor([r[:-1]], device=device)
                     r_tgt = torch.tensor([r[1:]], device=device)
-                    pi_c = get_log_probs(policy, c_in, c_tgt)
-                    pi_r = get_log_probs(policy, r_in, r_tgt)
-                    ref_c = get_log_probs(reference, c_in, c_tgt)
-                    ref_r = get_log_probs(reference, r_in, r_tgt)
+                    pi_c = get_log_probs(policy, c_in, c_tgt, pad_id, prompt_len)
+                    pi_r = get_log_probs(policy, r_in, r_tgt, pad_id, prompt_len)
+                    ref_c = get_log_probs(reference, c_in, c_tgt, pad_id, prompt_len)
+                    ref_r = get_log_probs(reference, r_in, r_tgt, pad_id, prompt_len)
                     logits = args.beta * ((pi_c - pi_r) - (ref_c - ref_r))
                     losses.append(-F.logsigmoid(logits).mean().item())
                     accs.append((pi_c > pi_r).float().item())
@@ -121,18 +135,18 @@ def main():
         for _ in range(BATCH_SIZE):
             pair = pairs[idx % len(pairs)]
             idx += 1
-            c, r = encode_pair(pair)
+            c, r, prompt_len = encode_pair(pair)
             if len(c) < 10 or len(r) < 10:
                 continue
             c_in = torch.tensor([c[:-1]], device=device)
             c_tgt = torch.tensor([c[1:]], device=device)
             r_in = torch.tensor([r[:-1]], device=device)
             r_tgt = torch.tensor([r[1:]], device=device)
-            pi_c = get_log_probs(policy, c_in, c_tgt)
-            pi_r = get_log_probs(policy, r_in, r_tgt)
+            pi_c = get_log_probs(policy, c_in, c_tgt, pad_id, prompt_len)
+            pi_r = get_log_probs(policy, r_in, r_tgt, pad_id, prompt_len)
             with torch.no_grad():
-                ref_c = get_log_probs(reference, c_in, c_tgt)
-                ref_r = get_log_probs(reference, r_in, r_tgt)
+                ref_c = get_log_probs(reference, c_in, c_tgt, pad_id, prompt_len)
+                ref_r = get_log_probs(reference, r_in, r_tgt, pad_id, prompt_len)
             logits = args.beta * ((pi_c - pi_r) - (ref_c - ref_r))
             batch_loss = batch_loss - F.logsigmoid(logits).mean()
         if isinstance(batch_loss, torch.Tensor):

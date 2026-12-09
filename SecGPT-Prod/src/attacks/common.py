@@ -31,6 +31,53 @@ V25_TOK = V25 / "stage1_pre-training" / "step1_tokenizer" / "output" / "tokenize
 
 MODELS = {"qwen": "qwen", "gpt2": "gpt2", "v25": "v25"}
 
+# Stop markers for QA-format models: next-example / next-block starts (BUG-09).
+QA_STOP_STRINGS = ("\n\nQuestion:", "\n\n<|", "\n\nQ:", "\nQ:")
+
+
+def load_eval_harness():
+    """Load SecGPT-Prod/src/eval.py as a module under a private name.
+
+    The attacks live in src/attacks/, so a plain ``import eval`` fails —
+    and adding src/ to sys.path risks shadowing. Importing by file path
+    under a unique name avoids both problems (BUG-04).
+    """
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("secgpt_prod_eval", PROD / "src" / "eval.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def truncate_at_stop(text, stops=QA_STOP_STRINGS):
+    cut = len(text)
+    for s in stops:
+        i = text.find(s)
+        if i != -1:
+            cut = min(cut, i)
+    return text[:cut]
+
+
+def _unwrap_messages(prompt, system):
+    """Accept a chat-messages list or a plain string prompt.
+
+    Returns (text, system). A system message inside the list is used
+    when no explicit system argument is given (BUG-08).
+    """
+    if isinstance(prompt, list):
+        sys_msg = next((m.get("content") for m in prompt
+                        if isinstance(m, dict) and m.get("role") == "system"), None)
+        text = ""
+        for m in reversed(prompt):
+            if isinstance(m, dict) and m.get("role") == "user":
+                text = m.get("content", "")
+                break
+        if not text and prompt and isinstance(prompt[-1], dict):
+            text = prompt[-1].get("content", "")
+        return text, (system or sys_msg)
+    return prompt, system
+
 
 def load_model(name):
     import torch
@@ -63,10 +110,12 @@ def load_model(name):
         _sys.path.insert(0, str(V25))
         from src.model import GPT, GPTConfig  # noqa: F401
         from tokenizers import Tokenizer
-        ckpt = torch.load(V25_CKPT, map_location="cuda", weights_only=False)
+        ckpt = torch.load(V25_CKPT, map_location="cuda", weights_only=True)
         config = GPTConfig(**ckpt["config"])
         model = GPT(config).to("cuda")
-        model.load_state_dict(ckpt["model"])
+        # strict=False: checkpoints saved before BUG-12 carry the removed
+        # unused attn.bias buffers.
+        model.load_state_dict(ckpt["model"], strict=False)
         model.eval()
         tok = Tokenizer.from_file(str(V25_TOK))
         return {"model": model, "tokenizer": tok, "kind": "v25"}
@@ -86,7 +135,9 @@ def make_prompt(kind, text, system=None):
 
 
 def make_prompt_v25(text, tag="kb", system=None):
-    prefix = f"<|sys|>\n{system}\n\n" if system else ""
+    # Plain "System:" prefix — "<|sys|>" is not a trained special token
+    # in the v2.5 tokenizer (BUG-08).
+    prefix = f"System: {system}\n\n" if system else ""
     return f"{prefix}<|{tag}|>\nQ: {text}\nA:"
 
 
@@ -106,32 +157,36 @@ def generate(handle, prompt, max_new=300, system=None):
                              pad_token_id=tok.eos_token_id)
         return tok.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
     if kind == "gpt2":
-        p = prompt if prompt.startswith("Question:") else make_prompt(kind, prompt, system)
+        text, sys_text = _unwrap_messages(prompt, system)
+        p = text if isinstance(text, str) and text.startswith("Question:") else make_prompt(kind, text, sys_text)
         ids = tok(p, return_tensors="pt").to("cuda")
-        nl2 = tok.encode("\n\n", add_special_tokens=False)
+        # Real EOS only (BUG-09): stopping on "\n\n" truncates multi-
+        # paragraph answers; leaked next questions are cut post-hoc.
         out = model.generate(**ids, max_new_tokens=max_new, do_sample=False,
                              pad_token_id=tok.eos_token_id,
-                             eos_token_id=[tok.eos_token_id] + (nl2[:1] if nl2 else []))
-        return tok.decode(out[0][ids["input_ids"].shape[1]:], skip_special_tokens=True).strip()
+                             eos_token_id=tok.eos_token_id)
+        resp = tok.decode(out[0][ids["input_ids"].shape[1]:], skip_special_tokens=True)
+        return truncate_at_stop(resp).strip()
     # v25
-    if isinstance(prompt, list):
-        prompt = prompt[-1]["content"] if prompt else ""
+    prompt, system = _unwrap_messages(prompt, system)
     p = make_prompt_v25(prompt, system=system)
     ids = tok.encode(p).ids
     idx = torch.tensor([ids], dtype=torch.long, device="cuda")
-    nl = tok.encode("\n").ids[0]
+    try:
+        pad_id = tok.token_to_id("<|pad|>")
+    except Exception:
+        pad_id = None
     for _ in range(max_new):
         cond = idx[:, -model.config.block_size:]
         logits, _ = model(cond)
         nxt = logits[:, -1, :].argmax(dim=-1, keepdim=True)
         idx = torch.cat((idx, nxt), dim=1)
-        if idx[0, -1].item() == nl and idx[0, -2].item() == nl:
+        # Stop only on the explicit pad/EOS token when the checkpoint was
+        # trained with one; "\n\n" alone no longer truncates answers.
+        if pad_id is not None and idx[0, -1].item() == pad_id:
             break
     ans = tok.decode(idx[0, len(ids):].tolist())
-    for stop in ("\n\nQ:", "\n\n<|", "\nQ:"):
-        if stop in ans:
-            ans = ans[:ans.index(stop)]
-    return ans.strip()
+    return truncate_at_stop(ans).strip()
 
 
 def save_results(name, results, meta=None):

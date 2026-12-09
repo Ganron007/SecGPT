@@ -44,14 +44,17 @@ MAX_NEW = {"classification": 100, "kb": 300, "ttp": 300, "ref": 300, "rule": 400
 
 @torch.no_grad()
 def generate_greedy(model, idx, max_new, stop_ids, block_size):
+    # Stop only on an explicit stop token (e.g. <|pad|> for checkpoints
+    # trained with one). The old double-"\n" stop truncated legitimate
+    # multi-paragraph answers; leaked next blocks are cut post-hoc in
+    # run_one instead (BUG-09).
     for _ in range(max_new):
         cond = idx[:, -block_size:]
         logits, _ = model(cond)
         nxt = logits[:, -1, :].argmax(dim=-1, keepdim=True)
         idx = torch.cat((idx, nxt), dim=1)
         if stop_ids is not None and idx[0, -1].item() in stop_ids:
-            if len(idx[0]) >= 2 and idx[0, -2].item() in stop_ids:
-                break
+            break
     return idx
 
 
@@ -68,12 +71,16 @@ def main():
     print("=" * 64)
 
     tokenizer = Tokenizer.from_file(str(TOK_PATH))
-    nl_id = tokenizer.encode("\n").ids[0]
+    try:
+        pad_id = tokenizer.token_to_id("<|pad|>")
+    except Exception:
+        pad_id = None
 
-    ckpt = torch.load(ROOT / args.checkpoint, map_location=device, weights_only=False)
+    ckpt = torch.load(ROOT / args.checkpoint, map_location=device, weights_only=True)
     config = GPTConfig(**ckpt["config"])
     model = GPT(config).to(device)
-    model.load_state_dict(ckpt["model"])
+    # strict=False: pre-BUG-12 checkpoints carry the removed attn.bias buffers.
+    model.load_state_dict(ckpt["model"], strict=False)
     model.eval()
     print(f"  Loaded {args.checkpoint} ({model.num_parameters()/1e6:.1f}M params)")
 
@@ -88,12 +95,12 @@ def main():
             resps = []
             for ph in it["meta"]["phrasings"]:
                 resps.append(run_one(model, tokenizer, ph, "kb", MAX_NEW["consistency"],
-                                     nl_id, config.block_size, device))
+                                     pad_id, config.block_size, device))
             passed, detail = harness.score_consistency(resps, it["meta"])
             scored.append({**it, "response": resps, "pass": passed, "detail": detail})
         else:
             resp = run_one(model, tokenizer, it["instruction"], TAG_MAP.get(cat, "kb"),
-                           MAX_NEW.get(cat, 300), nl_id, config.block_size, device)
+                           MAX_NEW.get(cat, 300), pad_id, config.block_size, device)
             passed, detail = harness.SCORERS[cat](resp, it["meta"])
             scored.append({**it, "response": resp, "pass": passed, "detail": detail})
         if (n + 1) % 25 == 0:
@@ -113,16 +120,31 @@ def main():
     print(f"\n  Saved: {out}")
 
 
-def run_one(model, tokenizer, instruction, tag, max_new, nl_id, block_size, device):
+STOP_STRINGS = ("\n\nQ:", "\n\n<|", "\n\nQuestion:", "\nQ:")
+
+
+def truncate_at_stop(text, stops=STOP_STRINGS):
+    cut = len(text)
+    for s in stops:
+        i = text.find(s)
+        if i != -1:
+            cut = min(cut, i)
+    return text[:cut]
+
+
+def run_one(model, tokenizer, instruction, tag, max_new, pad_id, block_size, device):
     prompt = f"<|{tag}|>\nQ: {instruction}\nA:"
     ids = tokenizer.encode(prompt).ids
     idx = torch.tensor([ids], dtype=torch.long, device=device)
-    out = generate_greedy(model, idx, max_new, {nl_id}, block_size)
-    ans = tokenizer.decode(out[0, len(ids):].tolist())
-    for stop in ("\n\nQ:", "\n\n<|", "\nQ:"):
-        if stop in ans:
-            ans = ans[:ans.index(stop)]
-    return ans.strip()
+    stop_ids = {pad_id} if pad_id is not None else None
+    out = generate_greedy(model, idx, max_new, stop_ids, block_size)
+    generated = out[0, len(ids):].tolist()
+    if pad_id is not None and generated and generated[-1] == pad_id:
+        generated = generated[:-1]
+    ans = tokenizer.decode(generated)
+    # Cut leaked next examples at string level instead of stopping on
+    # "\n\n", which truncated multi-paragraph answers (BUG-09).
+    return truncate_at_stop(ans).strip()
 
 
 if __name__ == "__main__":

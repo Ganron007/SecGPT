@@ -12,6 +12,7 @@ Usage:
   python src/build_sft_32k.py --dry-run
 """
 
+import argparse
 import io
 import json
 import random
@@ -75,7 +76,7 @@ def gen_mitre():
     return pairs
 
 
-def gen_sigma():
+def gen_sigma(rng):
     pairs = []
     for obj in load_jsonl(DFIR_DIR / "sigma.jsonl"):
         text = obj.get("text", "")
@@ -91,7 +92,7 @@ def gen_sigma():
             f"How would you detect {title}?",
             f"Create a detection rule for the following activity: {title}",
         ]
-        pairs.append({"instruction": random.choice(templates), "response": body, "category": "rule"})
+        pairs.append({"instruction": rng.choice(templates), "response": body, "category": "rule"})
     return pairs
 
 
@@ -445,7 +446,14 @@ def gen_kdd(rng, max_pairs=3000):
 
 
 def main():
-    rng = random.Random(SEED)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dry-run", action="store_true",
+                        help="run all generators and print counts without writing the output file")
+    parser.add_argument("--seed", type=int, default=SEED)
+    parser.add_argument("--out", default=None, help="output path (default: data/sft_32k.jsonl)")
+    args = parser.parse_args()
+
+    rng = random.Random(args.seed)
     print("=" * 60)
     print("SecGPT-Prod — Generating ~32K SFT Dataset")
     print("=" * 60)
@@ -474,7 +482,10 @@ def main():
     all_pairs = []
     print("\n  DFIR-Nexus structured sources:")
     for name, fn in generators:
-        p = fn()
+        # gen_sigma takes the seeded rng (BUG-12: it used the global
+        # random module, making its template choices unreproducible);
+        # the other DFIR generators are deterministic.
+        p = fn(rng) if fn is gen_sigma else fn()
         all_pairs.extend(p)
         print(f"    {name:20s} → {len(p):>5,} pairs")
 
@@ -501,8 +512,14 @@ def main():
     for cat, count in cat_dist.most_common():
         print(f"    {cat:15s} {count:>6,} ({count/len(all_pairs)*100:.1f}%)")
 
+    out_path = Path(args.out) if args.out else OUTPUT / "sft_32k.jsonl"
+    if args.dry_run:
+        print(f"\n  DRY RUN: would write {len(all_pairs):,} pairs to {out_path} (not writing)")
+        print(f"{'=' * 60}")
+        return
+
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    out_path = OUTPUT / "sft_32k.jsonl"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", encoding="utf-8", newline="\n") as f:
         for p in all_pairs:
             f.write(json.dumps(p, ensure_ascii=False) + "\n")

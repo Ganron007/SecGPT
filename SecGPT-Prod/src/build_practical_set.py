@@ -14,6 +14,7 @@ Usage:
   python src/build_practical_set.py
 """
 
+import argparse
 import io
 import json
 import random
@@ -50,6 +51,11 @@ STOPWORDS = {
 }
 
 
+def normalize_text(text):
+    """Whitespace/case normalization for leakage checks (BUG-06)."""
+    return re.sub(r"\s+", " ", (text or "").lower()).strip()
+
+
 def load_jsonl(path):
     records = []
     if not path.exists():
@@ -83,24 +89,46 @@ def parse_titled(source_file, marker):
     return items
 
 
+def default_train_files():
+    candidates = [TRAIN_FILE,
+                  ROOT / "data" / "v3" / "sft_v3.jsonl",
+                  ROOT / "data" / "v3" / "sft_v3_open.jsonl"]
+    return [p for p in candidates if p.exists()]
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--train-files", nargs="+", default=None,
+                        help="training files for the leakage check (default: "
+                             "sft_32k.jsonl + v3/sft_v3.jsonl + v3/sft_v3_open.jsonl, "
+                             "whichever exist; checking only v1 missed v3 items, BUG-06)")
+    args = parser.parse_args()
+
     rng = random.Random(SEED)
     print("=" * 60)
     print("SecGPT-Prod — Build Practical Scenario Set")
     print("=" * 60)
 
+    train_files = [Path(p) for p in args.train_files] if args.train_files else default_train_files()
     train_responses = set()
     train_instructions = []
-    with open(TRAIN_FILE, encoding="utf-8") as f:
-        for line in f:
-            if line.strip():
-                o = json.loads(line)
-                train_instructions.append(o["instruction"])
-                train_responses.add(o["response"][:600])
-    train_blob = "\n".join(train_instructions)
+    for tf in train_files:
+        if not tf.exists():
+            print(f"  WARNING: train file not found, skipping: {tf}")
+            continue
+        n0 = len(train_instructions)
+        with open(tf, encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    o = json.loads(line)
+                    train_instructions.append(o["instruction"])
+                    train_responses.add(normalize_text(o["response"][:600]))
+        print(f"  Leakage index: {tf} (+{len(train_instructions) - n0:,} pairs)")
+    train_blob_norm = normalize_text("\n".join(train_instructions))
 
     def is_leaked(body, needle=None):
-        return body[:600] in train_responses or (needle and needle in train_blob)
+        return normalize_text(body[:600]) in train_responses or \
+            (needle and normalize_text(needle) in train_blob_norm)
 
     items = []
 
@@ -172,14 +200,14 @@ def main():
                     continue
                 if obj.get("collection") in ("HTB Academy", "CISSP", "SANS") and obj.get("title"):
                     text = obj.get("text", "")
-                    if 100 <= len(text) <= 1200 and text not in train_blob:
+                    if 100 <= len(text) <= 1200 and normalize_text(text) not in train_blob_norm:
                         kb_pool.append(obj["title"])
     rng.shuffle(kb_pool)
     n = 0
     for title in kb_pool:
         if n >= 6:
             break
-        if title in train_blob:
+        if normalize_text(title) in train_blob_norm:
             continue
         add("consistency", title,
             {"phrasings": [f"What is {title}?",

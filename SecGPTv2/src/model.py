@@ -21,7 +21,7 @@ if __name__ == "__main__":
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
 ROOT = Path(__file__).resolve().parent.parent
-STEP3 = ROOT / "step3_architecture"
+STEP3 = ROOT / "stage1_pre-training" / "step3_architecture"
 OUTPUT = STEP3 / "output"
 
 

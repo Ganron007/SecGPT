@@ -40,8 +40,11 @@ def get_batch(data, block_size=BLOCK_SIZE, batch_size=BATCH_SIZE, device="cuda")
 
 def get_lr(step, warmup_steps, max_steps, max_lr, min_lr):
     if step < warmup_steps:
-        return max_lr * step / warmup_steps
-    decay_ratio = (step - warmup_steps) / (max_steps - warmup_steps)
+        return max_lr * step / max(warmup_steps, 1)
+    # Guard the decay span (BUG-10): max_steps <= warmup_steps would
+    # divide by zero (or go negative); clamp the ratio to [0, 1].
+    decay_span = max(max_steps - warmup_steps, 1)
+    decay_ratio = min(max((step - warmup_steps) / decay_span, 0.0), 1.0)
     coeff = 0.5 * (1.0 + math.cos(math.pi * decay_ratio))
     return min_lr + coeff * (max_lr - min_lr)
 
