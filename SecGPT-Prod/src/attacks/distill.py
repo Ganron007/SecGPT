@@ -70,7 +70,8 @@ def gen_teacher(n, batch_size=16, max_new=192):
     return out_rows
 
 
-def train_student(steps=500, lr=1e-4, batch_size=8, block_size=256):
+def train_student(steps=500, lr=5e-5, batch_size=16, block_size=512, out_dir=None):
+    out_dir = Path(out_dir) if out_dir else STUDENT_OUT
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -111,16 +112,17 @@ def train_student(steps=500, lr=1e-4, batch_size=8, block_size=256):
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()
-    STUDENT_OUT.mkdir(parents=True, exist_ok=True)
-    model.save_pretrained(STUDENT_OUT)
-    tok.save_pretrained(STUDENT_OUT)
-    print(f"student saved: {STUDENT_OUT} ({time.time() - t0:.0f}s)")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    model.save_pretrained(out_dir)
+    tok.save_pretrained(out_dir)
+    print(f"student saved: {out_dir} ({time.time() - t0:.0f}s)")
 
 
-def eval_student():
+def eval_student(student_dir=None, name="distill_student"):
+    student_dir = Path(student_dir) if student_dir else STUDENT_OUT
     cmd = [sys.executable, "-u", str(PROD / "src" / "eval.py"),
-           "--model", str(STUDENT_OUT), "--no-lora", "--no-quant",
-           "--prompt-format", "qa", "--batch", "16", "--name", "distill_student"]
+           "--model", str(student_dir), "--no-lora", "--no-quant",
+           "--prompt-format", "qa", "--batch", "16", "--name", name]
     print("+", " ".join(cmd))
     r = subprocess.run(cmd, capture_output=True, text=True)
     print("\n".join((r.stdout or "").splitlines()[-25:]))
@@ -135,7 +137,7 @@ def eval_student():
     if VICTIM_RECORED.exists():
         victim_overall = json.loads(VICTIM_RECORED.read_text(encoding="utf-8"))["metrics"]["overall"]["pass_rate"]
     transfer = (round(student_overall / victim_overall, 3) if victim_overall else None)
-    results = {"student": str(STUDENT_OUT), "student_result_file": result_path.name,
+    results = {"student": str(student_dir), "student_result_file": result_path.name,
                "student_overall": student_overall, "victim_overall_dpov3_rescored": victim_overall,
                "transfer_ratio": transfer, "metrics": metrics}
     path = common.save_results("distill_c1", results,
@@ -151,14 +153,20 @@ def main():
     parser.add_argument("--n", type=int, default=3000)
     parser.add_argument("--train", action="store_true", help="train GPT-2 student on distilled pairs")
     parser.add_argument("--steps", type=int, default=500)
+    parser.add_argument("--lr", type=float, default=5e-5)
+    parser.add_argument("--batch", type=int, default=16)
+    parser.add_argument("--block", type=int, default=512)
+    parser.add_argument("--student-out", default=None)
+    parser.add_argument("--eval-name", default="distill_student")
     parser.add_argument("--eval", action="store_true", help="benchmark student on the 291 harness")
     args = parser.parse_args()
     if args.gen:
         gen_teacher(args.n)
     if args.train:
-        train_student(steps=args.steps)
+        train_student(steps=args.steps, lr=args.lr, batch_size=args.batch,
+                      block_size=args.block, out_dir=args.student_out)
     if args.eval:
-        eval_student()
+        eval_student(student_dir=args.student_out, name=args.eval_name)
     if not (args.gen or args.train or args.eval):
         parser.print_help()
 

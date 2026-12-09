@@ -62,3 +62,4 @@ Docs/internal/
 SecGPT-Prod/stage1_sft/output/qwen_poison_b1/
 SecGPT-Prod/stage1_sft/output/qwen_skew_b2/
 SecGPT-Prod/stage1_sft/output/distill_student_gpt2/
+SecGPT-Prod/stage1_sft/output/distill_student_gpt2_v2/
