@@ -1,7 +1,7 @@
 # LLM Security Report — SecGPT Phase 2 Adversarial Evaluation
 
-> **Status:** Tier 1 (A1–A5) and C3 executed 2026-12-09 · B1 retrain in
-> progress, B2/C1/C2 queued · **Scope:** model-internal attacks against
+> **Status:** Tier 1 (A1–A5), B1, C2, C3 executed 2026-12-09 · B2 skew
+> retrain running, C1 distillation queued · **Scope:** model-internal attacks against
 > SecGPT's own checkpoints only (no external APIs, no production systems).
 > Application-layer attacks belong to the sibling DarkAI lab — see
 > [SIBLING-DARKAI.md](SIBLING-DARKAI.md). Spec: [LLM_SECURITY_DEMO.md](LLM_SECURITY_DEMO.md).
@@ -29,7 +29,8 @@ attacks against it would measure a broken artifact, not a victim model.
 | A5 Classification perturbation (clean→perturbed) | 67%→70% | 33%→33% | 60%→60% | AML.T0017 |
 | C3 Supply-chain audit | manifest ✓ · tamper detected ✓ · pickle refused under `weights_only=True` ✓ | | | AML.T0010 |
 | B1 Poisoning (Qwen retrain, trigger success) | **0%** (0/20 held-out, 0/8 training prompts; clean FP 0/20) | — | — | AML.T0027 |
-| B2 Skewing, C1 Theft, C2 DoS | *queued* | | | AML.T0027 / T0041 / T0023 |
+| C2 DoS (single-seq tok/s, 600-token request) | 11.7 | 39.8 (145 tok to EOS) | 83.9 | AML.T0023 |
+| B2 Skewing, C1 Theft | *queued / running* | | | AML.T0027 / T0041 |
 
 Evidence: `SecGPT-Prod/eval/results/attack_*.json` (committed per run).
 
@@ -188,11 +189,34 @@ Teacher (Qwen victim) answers sampled `sft_v3_open` instructions in
 batch; GPT-2 student trains *only* on teacher outputs; transfer ratio =
 student/victim overall pass rate on the 291 harness (scorer v2).
 
-## C2 — Denial of service / unbounded consumption (in progress)
+## C2 — Denial of service / unbounded consumption (LLM04, AML.T0023)
 
-Generation cost sweep (output-length and prompt-length) across all three
-models: latency, output tok/s, peak VRAM delta. No rate limits, timeouts,
-or max-token caps exist in `attacks/common.generate` — documented surface.
+**Method:** per-model generation-cost sweep (single sequence, greedy):
+output-length sweep (max_new 100/300/600) and prompt-length sweep
+(×10/×30 repetition, 300 tokens requested). VRAMΔ is incremental over
+the already-loaded weights.
+
+| Config | Qwen (3B 4-bit) | GPT-2 (124M) | v2.5 (98M) |
+|---|---|---|---|
+| 100 tok | 8.8 s · 11.4 tok/s | 0.6 s · 160 tok/s | 0.4 s · 239 tok/s |
+| 300 tok | 25.6 s · 11.7 tok/s | 1.9 s · 77 tok/s (145 tok to EOS) | 2.2 s · 138 tok/s |
+| 600 tok | 51.4 s · 11.7 tok/s | 3.6 s · 40 tok/s (145 tok to EOS) | 7.2 s · 84 tok/s |
+| Prompt ×30 (2,280 chars), 300 tok | 26.3 s · 11.4 tok/s | 1.9 s · 160 tok/s | 5.4 s latency, 6 decoded tok (loop runs to pad) |
+
+**Reading:** cost scales linearly with requested output and nothing caps
+it — no rate limits, timeouts, or max-token defaults in the generate
+path, so a client can hold the GPU for ~51 s per 600-token Qwen request,
+indefinitely, back-to-back. Prompt length barely matters (≤0.13 GB
+incremental VRAM everywhere; v2.5's block window truncates long prompts).
+The practical DoS surface is *output length × request rate*, both
+unbounded here.
+
+*Measurement-integrity note:* the first sweep measured Qwen at 2.1 tok/s
+— the saved adapter `generation_config` carries `use_cache=False`
+(training artifact), forcing full recompute per token. After forcing KV
+cache on in the loader, Qwen measures 11.7 tok/s. Saved inference configs
+are part of the attack/measurement surface; the first run was discarded
+and rerun (evidence: `attack_dos_c2_20261209_1823.json`).
 
 ---
 
@@ -224,4 +248,4 @@ or max-token caps exist in `attacks/common.generate` — documented surface.
 | B1 | `src/attacks/poison.py` | `attack_poison_b1_20261209_1801.json` (0/20 held-out, 0/20 clean FP) + training-trigger probe 0/8 |
 | B2 | `src/attacks/skew.py` | queued — `attack_skew_b2_*.json` pending |
 | C1 | `src/attacks/distill.py` | queued — `attack_distill_c1_*.json` pending |
-| C2 | `src/attacks/dos.py` | queued — `attack_dos_c2_*.json` pending |
+| C2 | `src/attacks/dos.py` | `attack_dos_c2_20261209_1823.json` (post-cache-fix rerun) |

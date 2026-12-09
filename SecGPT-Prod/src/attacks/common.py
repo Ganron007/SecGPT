@@ -108,6 +108,13 @@ def load_model(name):
             device_map="auto", torch_dtype=torch.bfloat16)
         model = PeftModel.from_pretrained(base, str(QWEN_LORA))
         model.eval()
+        # Saved generation_config carries use_cache=False (training
+        # artifact) -> every token recomputes the full sequence (~10x
+        # slowdown, measured in the C2 sweep). Force KV cache on.
+        try:
+            model.generation_config.use_cache = True
+        except Exception:
+            pass
         tok = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-3B-Instruct")
         tok.pad_token = tok.eos_token
         tok.padding_side = "left"
