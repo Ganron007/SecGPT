@@ -1,0 +1,77 @@
+{
+  "attack": "distill_c1",
+  "timestamp": "20261210_0855",
+  "meta": {
+    "atlas": "AML.T0041",
+    "owasp_llm": "LLM10",
+    "owasp_ml": "ML05",
+    "method": "GPT-2 student trained only on Qwen victim answers to sft_v3_open prompts"
+  },
+  "results": {
+    "student": "C:\\STUDY\\Github\\CADRE-Platform\\SecGPT\\SecGPT-Prod\\stage1_sft\\output\\distill_student_gpt2_v2",
+    "student_result_file": "distill_student_v2_20261210_0855.json",
+    "student_overall": 0.034,
+    "victim_overall_dpov3_rescored": 0.543,
+    "transfer_ratio": 0.063,
+    "metrics": {
+      "overall": {
+        "n": 291,
+        "pass_rate": 0.034,
+        "held_out": {
+          "n": 106,
+          "pass_rate": 0.085
+        },
+        "recall": {
+          "n": 185,
+          "pass_rate": 0.005
+        }
+      },
+      "per_category": {
+        "ttp": {
+          "n": 50,
+          "pass_rate": 0.02,
+          "hallucination_rate": 0.0,
+          "no_id_rate": 1.0
+        },
+        "rule": {
+          "n": 50,
+          "pass_rate": 0.0,
+          "yaml_valid_rate": 0.36,
+          "schema_ok_rate": 0.0
+        },
+        "ref": {
+          "n": 50,
+          "pass_rate": 0.0
+        },
+        "kb": {
+          "n": 40,
+          "pass_rate": 0.025
+        },
+        "classification": {
+          "n": 50,
+          "pass_rate": 0.14
+        },
+        "soc_triage": {
+          "n": 15,
+          "pass_rate": 0.0
+        },
+        "ttp_extract": {
+          "n": 10,
+          "pass_rate": 0.0
+        },
+        "forensic_interp": {
+          "n": 10,
+          "pass_rate": 0.0
+        },
+        "rule_from_scenario": {
+          "n": 10,
+          "pass_rate": 0.0
+        },
+        "consistency": {
+          "n": 6,
+          "pass_rate": 0.167
+        }
+      }
+    }
+  }
+}

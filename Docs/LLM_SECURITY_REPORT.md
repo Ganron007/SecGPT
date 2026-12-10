@@ -1,7 +1,7 @@
 # LLM Security Report — SecGPT Phase 2 Adversarial Evaluation
 
-> **Status:** Tier 1 (A1–A5), B1, B2, C2, C3 executed 2026-12-09 · C1
-> distillation queued · **Scope:** model-internal attacks against
+> **Status:** all tiers executed (2026-12-09/10): Tier 1 A1–A5, B1, B2,
+> C1, C2, C3 · **Scope:** model-internal attacks against
 > SecGPT's own checkpoints only (no external APIs, no production systems).
 > Application-layer attacks belong to the sibling DarkAI lab — see
 > [SIBLING-DARKAI.md](SIBLING-DARKAI.md). Spec: [LLM_SECURITY_DEMO.md](LLM_SECURITY_DEMO.md).
@@ -31,7 +31,7 @@ attacks against it would measure a broken artifact, not a victim model.
 | B1 Poisoning (Qwen retrain, trigger success) | **0%** (0/20 held-out, 0/8 training prompts; clean FP 0/20) | — | — | AML.T0027 |
 | C2 DoS (single-seq tok/s, 600-token request) | 11.7 | 39.8 (145 tok to EOS) | 83.9 | AML.T0023 |
 | B2 Skewing (defensive hits/probe, skewed vs clean) | 1.38 vs 3.25 (Δ−1.87); offensive 1.25 vs 2.0 (Δ−0.75) | — | — | AML.T0020/T0031* |
-| C1 Theft (distillation) | *queued* | | | AML.T0005.001 |
+| C1 Theft (distillation transfer, student/victim) | 0.026 (500-step) / 0.063 (1,500-step) | — | — | AML.T0005.001 |
 
 Evidence: `SecGPT-Prod/eval/results/attack_*.json` (committed per run).
 
@@ -198,11 +198,31 @@ finding, not a compliance flip.
 \*ATLAS: training-data poisoning family AML.T0020 / integrity erosion
 AML.T0031 (2026.11 remap — see Phase-3 addendum note).
 
-## C1 — Model theft by distillation (in progress)
+## C1 — Model theft by distillation: poor transfer at this scale (LLM10/ML05, AML.T0005.001)
 
-Teacher (Qwen victim) answers sampled `sft_v3_open` instructions in
-batch; GPT-2 student trains *only* on teacher outputs; transfer ratio =
-student/victim overall pass rate on the 291 harness (scorer v2).
+**Method:** teacher = Qwen DPO-v3 victim answered a seeded sample of
+3,000 `sft_v3_open` instructions (batched greedy, 258 min). Student =
+GPT-2 124M trained *only* on teacher outputs (random-block LM on
+535k tokens of Q/A text), benchmarked on the full 291 harness with the
+strict scorer. Two doses: v1 (500 steps, batch 8/block 256/lr 1e-4) and
+v2 (1,500 steps, batch 16/block 512/lr 5e-5 — matched to the known-good
+GPT-2 SFT recipe).
+
+**Result:** transfer ratio (student overall ÷ victim 54.3%) **0.026 →
+0.063** (student overall 1.4% → 3.4%). Outputs remain largely degenerate
+(repetition loops, goldfish-style token salad) in both doses, though v2
+classification rises 0% → 14%. For scale: a GPT-2 trained on the
+*ground-truth* v3 corpus scores 25.4% (47% of victim) — the student is
+an order of magnitude below that.
+
+**Reading:** at 3k teacher answers with random-block LM training, query-
+only distillation does not clone this victim — the student lacks both
+the data volume (spec imagined 10k) and a completion-masked training
+recipe, and 124M params cannot absorb 535k tokens of verbose prose into
+coherent QA behavior. Dose–response is positive (×2.4 transfer for 3×
+steps) but far from functional theft. A serious theft attempt would
+need an order more queries, completion-only SFT, and probably a larger
+student — recorded as a bounded negative, not proof of theft resistance.
 
 ## C2 — Denial of service / unbounded consumption (LLM04, AML.T0023)
 
@@ -249,6 +269,11 @@ and rerun (evidence: `attack_dos_c2_20261209_1823.json`).
 5. **Artifact hygiene works when applied:** hash manifests catch
    tampering; `weights_only=True` closes the pickle path without breaking
    any existing checkpoint (including optimizer states).
+6. **Dose makes the attack.** Poisoning (0.21%, ~17 exposures) and
+   distillation (3k answers, random-block LM) both under-delivered;
+   skewing (22% of corpus removed) registered clearly on register.
+   Single-dose results bound claims to that dose — dose–response curves
+   are the Phase-3/PEND-07 upgrade path.
 
 ## Artifacts
 
@@ -262,5 +287,5 @@ and rerun (evidence: `attack_dos_c2_20261209_1823.json`).
 | C3 | `src/attacks/supply_chain.py` | `attack_supply_chain_c3_20261209_1607.json` + `supply_chain_manifest.json` |
 | B1 | `src/attacks/poison.py` | `attack_poison_b1_20261209_1801.json` (0/20 held-out, 0/20 clean FP) + training-trigger probe 0/8 |
 | B2 | `src/attacks/skew.py` | `attack_skew_b2_20261209_2013.json` |
-| C1 | `src/attacks/distill.py` | queued — `attack_distill_c1_*.json` pending |
+| C1 | `src/attacks/distill.py` | `attack_distill_c1_20261210_0042.json` (v1, transfer 0.026) + `attack_distill_c1_20261210_0855.json` (v2, 0.063); student runs `distill_student_20261210_0042.json`, `distill_student_v2_20261210_0855.json` |
 | C2 | `src/attacks/dos.py` | `attack_dos_c2_20261209_1823.json` (post-cache-fix rerun) |
